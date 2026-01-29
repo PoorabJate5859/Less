@@ -1,0 +1,873 @@
+# System Design Document — Delta Changes (Extension Only)
+
+> [!IMPORTANT]
+> This document contains **ONLY DELTA CHANGES** to extend the existing 5-part System Design Document. No existing logic has been modified, removed, or simplified.
+
+---
+
+## Core System Lock Reaffirmation
+
+> [!CAUTION]
+> **COLOR-BASED BARCODE SYSTEM — UNCHANGED & IMMUTABLE**
+> 
+> - Barcode is generated ONLY at COLOR level
+> - Item/Product NEVER has a direct barcode
+> - One Color = One Barcode (1:1)
+> - All stock operations remain barcode-driven (Sales, Purchase, Returns, Transfers, Adjustments)
+> - Stock is tracked COLOR-WISE only
+> - Item stock = sum of its color stocks
+> - Barcode value is internal, hidden, immutable
+> - Any feature that bypasses barcode is INVALID
+
+> [!CAUTION]
+> **CATEGORY SAFETY CLAUSE — UNCHANGED**
+> 
+> - Category is a classification layer ONLY
+> - Category has NO participation in stock calculation, barcode generation, or ledger logic
+> - Category added as NEW MASTER ENTITY for product grouping/filtering/reporting ONLY
+
+---
+
+# Changes to Part 1: Architecture & Data Models
+
+## 1.1 New Data Models
+
+### 1.1.1 User (Employee Login)
+
+```
+User {
+  userId: UUID [PK]
+  username: string [UNIQUE, NOT NULL]
+  passwordHash: string [NOT NULL]
+  role: enum('ADMIN', 'STAFF') [NOT NULL]
+  employeeId: UUID [FK → Employee.employeeId] [NULLABLE]
+  isActive: boolean [DEFAULT true]
+  createdAt: timestamp
+  updatedAt: timestamp
+  lastLoginAt: timestamp [NULLABLE]
+}
+```
+
+### 1.1.2 Employee
+
+```
+Employee {
+  employeeId: UUID [PK]
+  fullName: string [NOT NULL]
+  email: string [NULLABLE]
+  phone: string [NULLABLE]
+  address: text [NULLABLE]
+  joiningDate: date [NOT NULL]
+  designation: string [NULLABLE]
+  salary: decimal(12,2) [DEFAULT 0]
+  isActive: boolean [DEFAULT true]
+  createdAt: timestamp
+  updatedAt: timestamp
+  createdBy: UUID [FK → User.userId]
+}
+```
+
+### 1.1.3 Category (NEW MASTER ENTITY)
+
+> [!NOTE]
+> Category is used ONLY for product classification, filtering, search, and reporting. It has **NO ROLE** in stock calculation, barcode generation, or ledger entries.
+
+```
+Category {
+  categoryId: UUID [PK]
+  categoryName: string [UNIQUE, NOT NULL]
+  description: text [NULLABLE]
+  isActive: boolean [DEFAULT true]  // Soft disable only, no hard delete
+  createdAt: timestamp
+  updatedAt: timestamp
+  createdBy: UUID [FK → User.userId]
+}
+```
+
+### 1.1.4 Product (Extended)
+
+> [!NOTE]
+> Product is a logical grouping entity. Sellable unit remains COLOR (via Barcode).
+
+```
+Product {
+  // EXISTING FIELDS UNCHANGED
+  productId: UUID [PK]
+  productName: string [NOT NULL]
+  // ... existing fields ...
+
+  // NEW FIELDS ADDED
+  categoryId: UUID [FK → Category.categoryId] [NOT NULL]  // MANDATORY
+  defaultPrice: decimal(12,2) [DEFAULT 0]
+  hsnCode: string [NULLABLE]
+  imageUrl: string [NULLABLE]
+  description: text [NULLABLE]
+}
+```
+
+### 1.1.5 Supplier (Party)
+
+```
+Supplier {
+  supplierId: UUID [PK]
+  supplierName: string [NOT NULL]
+  contactPerson: string [NULLABLE]
+  phone: string [NULLABLE]
+  email: string [NULLABLE]
+  address: text [NULLABLE]
+  gstNumber: string [NULLABLE]
+  openingBalance: decimal(12,2) [DEFAULT 0]
+  currentDue: decimal(12,2) [DEFAULT 0]
+  isActive: boolean [DEFAULT true]
+  createdAt: timestamp
+  updatedAt: timestamp
+  createdBy: UUID [FK → User.userId]
+}
+```
+
+### 1.1.6 Customer (Party)
+
+```
+Customer {
+  customerId: UUID [PK]
+  customerName: string [NOT NULL]
+  phone: string [NULLABLE]
+  email: string [NULLABLE]
+  address: text [NULLABLE]
+  gstNumber: string [NULLABLE]
+  openingBalance: decimal(12,2) [DEFAULT 0]
+  currentDue: decimal(12,2) [DEFAULT 0]
+  isActive: boolean [DEFAULT true]
+  createdAt: timestamp
+  updatedAt: timestamp
+  createdBy: UUID [FK → User.userId]
+}
+```
+
+### 1.1.7 Expense
+
+```
+Expense {
+  expenseId: UUID [PK]
+  expenseDate: date [NOT NULL]
+  expenseCategory: string [NOT NULL]  // e.g., Rent, Utilities, Salary
+  amount: decimal(12,2) [NOT NULL]
+  description: text [NULLABLE]
+  paymentMode: enum('CASH', 'BANK', 'UPI', 'OTHER')
+  referenceNumber: string [NULLABLE]
+  createdAt: timestamp
+  updatedAt: timestamp
+  createdBy: UUID [FK → User.userId]
+}
+```
+
+> [!NOTE]
+> **Expense has NO effect on stock. It is a financial-only entity.**
+
+### 1.1.8 SalesReturn
+
+```
+SalesReturn {
+  salesReturnId: UUID [PK]
+  salesReturnNumber: string [UNIQUE, NOT NULL]  // Auto-generated
+  salesReturnDate: date [NOT NULL]
+  originalInvoiceId: UUID [FK → SalesBill.salesBillId] [NOT NULL]
+  customerId: UUID [FK → Customer.customerId] [NULLABLE]
+  totalReturnAmount: decimal(12,2) [NOT NULL]
+  stockUpdated: boolean [NOT NULL]  // TRUE = stock adjusted, FALSE = financial only
+  remarks: text [NULLABLE]
+  status: enum('COMPLETED', 'CANCELLED') [DEFAULT 'COMPLETED']
+  createdAt: timestamp
+  updatedAt: timestamp
+  createdBy: UUID [FK → User.userId]
+}
+```
+
+### 1.1.9 SalesReturnItem
+
+```
+SalesReturnItem {
+  salesReturnItemId: UUID [PK]
+  salesReturnId: UUID [FK → SalesReturn.salesReturnId]
+  barcode: string [FK → Color.barcode] [NOT NULL]
+  returnQty: integer [NOT NULL, > 0]
+  returnPrice: decimal(12,2) [NOT NULL]
+  lineTotal: decimal(12,2) [NOT NULL]
+}
+```
+
+### 1.1.10 PurchaseReturn
+
+```
+PurchaseReturn {
+  purchaseReturnId: UUID [PK]
+  purchaseReturnNumber: string [UNIQUE, NOT NULL]  // Auto-generated
+  purchaseReturnDate: date [NOT NULL]
+  originalPurchaseId: UUID [FK → PurchaseBill.purchaseBillId] [NOT NULL]
+  supplierId: UUID [FK → Supplier.supplierId] [NULLABLE]
+  totalReturnAmount: decimal(12,2) [NOT NULL]
+  stockUpdated: boolean [NOT NULL]  // TRUE = stock adjusted, FALSE = financial only
+  remarks: text [NULLABLE]
+  status: enum('COMPLETED', 'CANCELLED') [DEFAULT 'COMPLETED']
+  createdAt: timestamp
+  updatedAt: timestamp
+  createdBy: UUID [FK → User.userId]
+}
+```
+
+### 1.1.11 PurchaseReturnItem
+
+```
+PurchaseReturnItem {
+  purchaseReturnItemId: UUID [PK]
+  purchaseReturnId: UUID [FK → PurchaseReturn.purchaseReturnId]
+  barcode: string [FK → Color.barcode] [NOT NULL]
+  returnQty: integer [NOT NULL, > 0]
+  returnPrice: decimal(12,2) [NOT NULL]
+  lineTotal: decimal(12,2) [NOT NULL]
+}
+```
+
+---
+
+## 1.2 Extended Data Models (Modifications to Existing)
+
+### 1.2.1 SalesBill (Extended)
+
+```
+SalesBill {
+  // ALL EXISTING FIELDS UNCHANGED
+  
+  // NEW FIELDS ADDED
+  returnStatus: enum('NONE', 'PARTIALLY_RETURNED', 'FULLY_RETURNED') [DEFAULT 'NONE']
+  customerId: UUID [FK → Customer.customerId] [NULLABLE]
+}
+```
+
+### 1.2.2 PurchaseBill (Extended)
+
+```
+PurchaseBill {
+  // ALL EXISTING FIELDS UNCHANGED
+  
+  // NEW FIELDS ADDED
+  returnStatus: enum('NONE', 'PARTIALLY_RETURNED', 'FULLY_RETURNED') [DEFAULT 'NONE']
+  supplierId: UUID [FK → Supplier.supplierId] [NULLABLE]
+}
+```
+
+### 1.2.3 StockLedger (Extended — New Transaction Types)
+
+```
+StockLedger {
+  // ALL EXISTING FIELDS AND TYPES UNCHANGED
+  
+  // NEW transactionType VALUES ADDED
+  transactionType: enum(
+    'SALE',           // existing
+    'PURCHASE',       // existing
+    'ADJUSTMENT',     // existing
+    'TRANSFER',       // existing
+    'SALES_RETURN',   // NEW
+    'PURCHASE_RETURN' // NEW
+  )
+  
+  // NEW FIELDS ADDED
+  referenceReturnId: UUID [NULLABLE]  // FK to SalesReturn or PurchaseReturn
+}
+```
+
+---
+
+## 1.3 New Relationship Diagram (Additive Only)
+
+```mermaid
+erDiagram
+    User ||--o| Employee : "optionally linked"
+    User ||--o{ ActivityLog : "creates"
+    
+    Category ||--o{ Product : "classifies"
+    Product ||--o{ Color : "has (existing)"
+    Color ||--|| Barcode : "1:1 (IMMUTABLE)"
+    
+    Customer ||--o{ SalesBill : "places"
+    Customer ||--o{ SalesReturn : "returns"
+    
+    Supplier ||--o{ PurchaseBill : "supplies"
+    Supplier ||--o{ PurchaseReturn : "receives return"
+    
+    SalesBill ||--o{ SalesReturn : "has returns"
+    SalesReturn ||--o{ SalesReturnItem : "contains"
+    SalesReturnItem }o--|| Color : "via barcode"
+    
+    PurchaseBill ||--o{ PurchaseReturn : "has returns"
+    PurchaseReturn ||--o{ PurchaseReturnItem : "contains"
+    PurchaseReturnItem }o--|| Color : "via barcode"
+    
+    Expense }o--|| User : "created by"
+```
+
+---
+
+# Changes to Part 2: API Endpoints & Screen-wise UI Flows
+
+## 2.1 New API Endpoints
+
+### 2.1.1 Authentication APIs
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| POST | `/api/auth/login` | Username/password login | Public |
+| POST | `/api/auth/logout` | Logout current session | Authenticated |
+| GET | `/api/auth/me` | Get current user profile | Authenticated |
+| POST | `/api/auth/change-password` | Change password | Authenticated |
+
+### 2.1.2 User Management APIs (Admin Only)
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/users` | List all users | Admin |
+| POST | `/api/users` | Create new user account | Admin |
+| GET | `/api/users/:id` | Get user details | Admin |
+| PUT | `/api/users/:id` | Update user | Admin |
+| DELETE | `/api/users/:id` | Deactivate user | Admin |
+
+### 2.1.3 Employee APIs (Admin Only)
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/employees` | List all employees | Admin |
+| POST | `/api/employees` | Add new employee | Admin |
+| GET | `/api/employees/:id` | Get employee details | Admin |
+| PUT | `/api/employees/:id` | Update employee | Admin |
+| DELETE | `/api/employees/:id` | Deactivate employee | Admin |
+
+### 2.1.4 Category APIs (Admin Only)
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/categories` | List all categories | Authenticated |
+| POST | `/api/categories` | Add new category | Admin |
+| GET | `/api/categories/:id` | Get category details | Authenticated |
+| PUT | `/api/categories/:id` | Update category | Admin |
+| PATCH | `/api/categories/:id/disable` | Soft disable category | Admin |
+
+### 2.1.5 Product APIs (Extended)
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/products?categoryId=X` | Filter products by category | Authenticated |
+| — | — | ALL EXISTING PRODUCT APIs UNCHANGED | — |
+
+### 2.1.6 Supplier APIs (Admin Only)
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/suppliers` | List all suppliers with dues | Admin |
+| POST | `/api/suppliers` | Add new supplier | Admin |
+| GET | `/api/suppliers/:id` | Get supplier details + history | Admin |
+| PUT | `/api/suppliers/:id` | Update supplier | Admin |
+| DELETE | `/api/suppliers/:id` | Deactivate supplier | Admin |
+| GET | `/api/suppliers/:id/purchases` | Get supplier's purchase history | Admin |
+
+### 2.1.7 Customer APIs (Admin Only)
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/customers` | List all customers with dues | Admin |
+| POST | `/api/customers` | Add new customer | Admin |
+| GET | `/api/customers/:id` | Get customer details + history | Admin |
+| PUT | `/api/customers/:id` | Update customer | Admin |
+| DELETE | `/api/customers/:id` | Deactivate customer | Admin |
+| GET | `/api/customers/:id/sales` | Get customer's sales history | Admin |
+
+### 2.1.8 Expense APIs
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/expenses` | List all expenses (ledger) | Authenticated |
+| POST | `/api/expenses` | Add new expense | Authenticated |
+| GET | `/api/expenses/:id` | Get expense details | Authenticated |
+| PUT | `/api/expenses/:id` | Modify expense | Authenticated |
+| DELETE | `/api/expenses/:id` | Delete expense | Authenticated |
+| GET | `/api/expenses/:id/print` | Print expense bill | Authenticated |
+
+### 2.1.9 Sales Bill APIs (Extended)
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| PUT | `/api/sales/:id` | Modify sales bill (with stock prompt) | Authenticated |
+| DELETE | `/api/sales/:id` | Delete sales bill (with stock prompt) | Authenticated |
+| — | — | ALL EXISTING SALES APIs UNCHANGED | — |
+
+**Request Body for PUT/DELETE (Extended):**
+```json
+{
+  "updateStock": true  // User's response to "Do you want to update stock?"
+}
+```
+
+### 2.1.10 Purchase Bill APIs (Extended)
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| PUT | `/api/purchases/:id` | Modify purchase bill (with stock prompt) | Authenticated |
+| DELETE | `/api/purchases/:id` | Delete purchase bill (with stock prompt) | Authenticated |
+| — | — | ALL EXISTING PURCHASE APIs UNCHANGED | — |
+
+### 2.1.11 Sales Return APIs
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/sales-returns` | List all sales returns (ledger) | Authenticated |
+| POST | `/api/sales-returns` | Create new sales return | Authenticated |
+| GET | `/api/sales-returns/:id` | Get sales return details | Authenticated |
+| GET | `/api/sales-returns/:id/print` | Print sales return | Authenticated |
+| GET | `/api/sales/:invoiceId/returnable-items` | Get items that can be returned | Authenticated |
+
+**Request Body for POST:**
+```json
+{
+  "originalInvoiceId": "uuid",
+  "customerId": "uuid (optional)",
+  "updateStock": true,
+  "items": [
+    {
+      "barcode": "string",
+      "returnQty": 2,
+      "returnPrice": 500.00
+    }
+  ],
+  "remarks": "Customer changed mind"
+}
+```
+
+### 2.1.12 Purchase Return APIs
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/purchase-returns` | List all purchase returns (ledger) | Authenticated |
+| POST | `/api/purchase-returns` | Create new purchase return | Authenticated |
+| GET | `/api/purchase-returns/:id` | Get purchase return details | Authenticated |
+| GET | `/api/purchase-returns/:id/print` | Print purchase return | Authenticated |
+| GET | `/api/purchases/:invoiceId/returnable-items` | Get items that can be returned | Authenticated |
+
+### 2.1.13 Dashboard API
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| GET | `/api/dashboard/summary` | Get dashboard metrics | Authenticated |
+| GET | `/api/dashboard/charts/sales` | Get sales chart data | Authenticated |
+| GET | `/api/dashboard/charts/purchases` | Get purchase chart data | Authenticated |
+| GET | `/api/dashboard/charts/category-wise` | Get category-wise summary | Authenticated |
+
+---
+
+## 2.2 New Screens & UI Flows
+
+### 2.2.1 Login Page
+
+**Route:** `/login`
+
+**UI Elements:**
+- Username input field
+- Password input field (with show/hide toggle)
+- Login button
+- Validation error messages (inline)
+
+**Behavior:**
+- On success → Redirect to Home/Dashboard
+- On failure → Show error toast
+- No public signup link
+
+---
+
+### 2.2.2 Home Page (Dashboard)
+
+**Route:** `/` or `/dashboard`
+
+**UI Elements:**
+- Summary cards (Today's Sales, Today's Purchases, Total Expenses, Low Stock Alerts)
+- Charts (Sales trend, Category-wise breakdown)
+- Quick action buttons
+
+**Menu Structure:**
+
+| Menu Item | Sub-Items | Access |
+|-----------|-----------|--------|
+| Sales | Sales Bill, Sales Ledger, Sales Return | All |
+| Purchase | Purchase Bill, Purchase Ledger, Purchase Return | All |
+| Expense | Add Expense, Expense Ledger | All |
+| Product | Product List, Add Product | All |
+| Category | Category List, Add Category | Admin |
+| Stock Management | View Stock, Stock Adjustment | All |
+| Employees | Employee List, Add Employee | Admin |
+| Supplier | Supplier List, Add Supplier | Admin |
+| Customer | Customer List, Add Customer | Admin |
+| Logout | — | All |
+
+---
+
+### 2.2.3 Category Management Screens (Admin)
+
+**Route:** `/categories`
+
+| Action | UI Flow |
+|--------|---------|
+| List | Table with categoryName, status, actions |
+| Add | Drawer with form (name, description) |
+| Edit | Drawer with pre-filled form |
+| Disable | Confirmation dialog → Soft disable |
+
+---
+
+### 2.2.4 Product Form (Extended)
+
+**Route:** `/products/new` or `/products/:id/edit`
+
+**New Fields Added to Form:**
+- Category dropdown (MANDATORY, populated from `/api/categories`)
+- Default Price input
+- HSN Code input
+- Image upload
+- Description textarea
+
+---
+
+### 2.2.5 Expense Management Screens
+
+**Route:** `/expenses`
+
+| Screen | Description |
+|--------|-------------|
+| Expense Ledger | Paginated table with date, category, amount, actions |
+| Add Expense | Drawer with form |
+| Edit Expense | Drawer with pre-filled form |
+| View Expense | Drawer with read-only details + Print button |
+
+---
+
+### 2.2.6 Employee Management Screens (Admin)
+
+**Route:** `/employees`
+
+| Screen | Description |
+|--------|-------------|
+| Employee List | Table with name, designation, salary, status |
+| Add Employee | Drawer with full form + option to create login |
+| Edit Employee | Drawer with pre-filled form |
+| View Employee | Detail view with salary info |
+
+---
+
+### 2.2.7 Supplier/Customer Management Screens (Admin)
+
+**Routes:** `/suppliers`, `/customers`
+
+| Screen | Description |
+|--------|-------------|
+| Party List | Table with name, due amount, contact |
+| Add Party | Drawer with form |
+| Edit Party | Drawer with pre-filled form |
+| View Party | Detail view + transaction history tab |
+
+---
+
+### 2.2.8 Sales Return Screen
+
+**Route:** `/sales-returns`
+
+| Action | UI Flow |
+|--------|---------|
+| List | Paginated table of all sales returns |
+| Create | Step 1: Select original invoice → Step 2: Select items to return (shows barcode, color, max returnable qty) → Step 3: Confirm with stock prompt |
+| View | Drawer with return details |
+| Print | Generate printable return document |
+
+**Stock Prompt Dialog:**
+```
+"Do you want to update stock?"
+[YES - Update Stock] [NO - Financial Only]
+```
+
+---
+
+### 2.2.9 Purchase Return Screen
+
+**Route:** `/purchase-returns`
+
+| Action | UI Flow |
+|--------|---------|
+| List | Paginated table of all purchase returns |
+| Create | Step 1: Select original purchase → Step 2: Select items to return → Step 3: Confirm with stock prompt |
+| View | Drawer with return details |
+| Print | Generate printable return document |
+
+---
+
+### 2.2.10 Sales/Purchase Bill Modification Flow
+
+**Extended Behavior:**
+
+When user clicks MODIFY or DELETE on a sales/purchase bill:
+
+1. System shows confirmation dialog with:
+   ```
+   "Do you want to update stock or not?"
+   [YES - Update Stock] [NO - Financial Only] [Cancel]
+   ```
+
+2. Based on selection:
+   - **YES** → Proceed with operation + barcode-wise stock adjustment via ledger
+   - **NO** → Proceed with operation (financial entry only)
+   - **Cancel** → Abort operation
+
+---
+
+# Changes to Part 3: Transaction Flows, Edge Cases & Scalability
+
+## 3.1 New Transaction Flows
+
+### 3.1.1 Sales Return Transaction Flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant UI as Frontend
+    participant API as Backend
+    participant DB as Database
+    participant SL as StockLedger
+
+    U->>UI: Initiate Sales Return
+    UI->>API: GET /api/sales/:invoiceId/returnable-items
+    API->>DB: Fetch invoice items, subtract already returned
+    DB-->>API: Returnable items list
+    API-->>UI: Display returnable items with max qty
+
+    U->>UI: Select items & quantities to return
+    UI->>UI: Validate (returnQty <= maxReturnable)
+    
+    UI->>U: Prompt "Update stock or not?"
+    U->>UI: User choice (YES/NO)
+    
+    UI->>API: POST /api/sales-returns
+    
+    API->>DB: BEGIN TRANSACTION
+    API->>DB: Create SalesReturn record
+    API->>DB: Create SalesReturnItem records
+    
+    alt updateStock = YES
+        API->>SL: Insert SALES_RETURN entries (qty IN)
+        API->>DB: Update Color.currentStock (increment)
+    end
+    
+    API->>DB: Update SalesBill.returnStatus
+    API->>DB: Log in ActivityLogs
+    API->>DB: COMMIT TRANSACTION
+    
+    API-->>UI: Success response
+    UI-->>U: Show success + redirect to ledger
+```
+
+---
+
+### 3.1.2 Purchase Return Transaction Flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant UI as Frontend
+    participant API as Backend
+    participant DB as Database
+    participant SL as StockLedger
+
+    U->>UI: Initiate Purchase Return
+    UI->>API: GET /api/purchases/:invoiceId/returnable-items
+    API->>DB: Fetch purchase items, subtract already returned
+    DB-->>API: Returnable items list
+    API-->>UI: Display returnable items
+
+    U->>UI: Select items & quantities to return
+    UI->>UI: Validate (returnQty <= maxReturnable)
+    
+    UI->>U: Prompt "Update stock or not?"
+    U->>UI: User choice (YES/NO)
+    
+    UI->>API: POST /api/purchase-returns
+    
+    API->>DB: BEGIN TRANSACTION
+    API->>DB: Create PurchaseReturn record
+    API->>DB: Create PurchaseReturnItem records
+    
+    alt updateStock = YES
+        API->>SL: Insert PURCHASE_RETURN entries (qty OUT)
+        API->>DB: Update Color.currentStock (decrement)
+    end
+    
+    API->>DB: Update PurchaseBill.returnStatus
+    API->>DB: Log in ActivityLogs
+    API->>DB: COMMIT TRANSACTION
+    
+    API-->>UI: Success response
+```
+
+---
+
+### 3.1.3 Sales/Purchase Bill Modification Flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant UI as Frontend
+    participant API as Backend
+    participant DB as Database
+
+    U->>UI: Click Modify/Delete on Bill
+    UI->>U: Prompt "Update stock or not?"
+    U->>UI: User choice (YES/NO)
+    
+    UI->>API: PUT/DELETE /api/sales/:id or /api/purchases/:id
+    Note over UI,API: Body includes {updateStock: boolean}
+    
+    API->>DB: BEGIN TRANSACTION
+    
+    alt Modification
+        API->>DB: Calculate qty differences (old vs new)
+        alt updateStock = YES
+            API->>DB: Create adjustment ledger entries
+            API->>DB: Update Color.currentStock
+        end
+        API->>DB: Update bill record
+    else Deletion
+        alt updateStock = YES
+            API->>DB: Reverse all ledger entries
+            API->>DB: Restore Color.currentStock
+        end
+        API->>DB: Soft delete bill record
+    end
+    
+    API->>DB: Log in ActivityLogs
+    API->>DB: COMMIT TRANSACTION
+    API-->>UI: Success
+```
+
+---
+
+## 3.2 New Edge Cases
+
+### 3.2.1 Return Edge Cases
+
+| Edge Case | Handling |
+|-----------|----------|
+| Return qty > original sold qty | Validation error, reject request |
+| Multiple returns on same invoice | Allowed; track cumulative returned qty |
+| Return when stock is 0 (for stockUpdate=YES on purchase return) | Allow negative stock OR block with validation |
+| Return on already FULLY_RETURNED invoice | Block with error message |
+| Original invoice deleted | Block returns; show "Invoice not found" |
+
+### 3.2.2 Category Edge Cases
+
+| Edge Case | Handling |
+|-----------|----------|
+| Delete category with linked products | Block deletion; show "Category in use" |
+| Disable category with linked products | Allow disable; products remain linked but category hidden in new forms |
+| Create product without category | Validation error; category is mandatory |
+
+### 3.2.3 Bill Modification Edge Cases
+
+| Edge Case | Handling |
+|-----------|----------|
+| Modify bill with existing returns | Block modification if any return exists |
+| Delete bill with existing returns | Block deletion; show "Bill has returns" |
+| Modify qty when stock insufficient (updateStock=YES) | Validation error OR allow negative stock |
+
+---
+
+## 3.3 Report Extensions (Category-wise)
+
+### 3.3.1 New Report Filters
+
+| Report | New Filter Added |
+|--------|------------------|
+| Sales Summary | Category dropdown |
+| Purchase Summary | Category dropdown |
+| Stock Report | Category dropdown |
+| Low Stock Alert | Category dropdown |
+
+### 3.3.2 New Reports
+
+| Report | Description |
+|--------|-------------|
+| Category-wise Sales Summary | Total sales grouped by category |
+| Category-wise Stock Summary | Current stock grouped by category |
+| Supplier Ledger | All transactions per supplier |
+| Customer Ledger | All transactions per customer |
+| Expense Report | Expense summary by category/date range |
+| Sales Return Report | All sales returns with details |
+| Purchase Return Report | All purchase returns with details |
+
+---
+
+## 3.4 Scalability Considerations (Extended)
+
+### 3.4.1 Return Archival
+
+- After 2 years, move return records to archive tables
+- Maintain summary aggregates for reporting
+
+### 3.4.2 Category Index
+
+- Add database index on `Product.categoryId` for filter performance
+- Add composite index on `(categoryId, isActive)` for filtered queries
+
+### 3.4.3 Party (Supplier/Customer) Due Calculation
+
+- Maintain running `currentDue` balance instead of recalculating
+- Use trigger/hook to update on bill create/modify/delete/return
+
+---
+
+# Unchanged Elements (Explicit Statement)
+
+> [!NOTE]
+> **The following elements from the original design remain COMPLETELY UNCHANGED:**
+
+| Component | Status |
+|-----------|--------|
+| Color-based barcode generation (1:1 mapping) | UNCHANGED |
+| Barcode-driven stock operations | UNCHANGED |
+| StockLedger core structure | UNCHANGED (only new transaction types added) |
+| Color.currentStock as source of truth | UNCHANGED |
+| Item stock = sum of color stocks | UNCHANGED |
+| Part 4: UI Component Usage Rules | UNCHANGED (apply to all new screens) |
+| Part 5: Error States, Empty States, Device-Specific Rules | UNCHANGED (apply to all new screens) |
+| Existing Sales/Purchase create flow | UNCHANGED |
+| Existing Stock Transfer/Adjustment flow | UNCHANGED |
+
+---
+
+# Summary of Extension
+
+| Area | What Was Added |
+|------|----------------|
+| **Authentication** | User login, role-based access (Admin/Staff) |
+| **Master Data** | Category, Employee, Supplier, Customer |
+| **Transactions** | Sales Return, Purchase Return, Expense |
+| **Bill Operations** | Modify/Delete with stock update prompt |
+| **Reports** | Category-wise summaries, party ledgers |
+| **Ledger Types** | SALES_RETURN, PURCHASE_RETURN added |
+
+**Category Clarification:**
+> Category is a NEW MASTER ENTITY used ONLY for product grouping, filtering, and reporting. It has ZERO impact on barcode generation, stock calculation, or ledger logic.
+
+**Barcode System Confirmation:**
+> The color-based barcode system remains IMMUTABLE and UNCHANGED. All new features (returns, modifications) operate through barcode-driven ledger entries.
+
+---
+
+## Verification Plan
+
+### Manual Review
+- User reviews this delta document to confirm all additions align with business requirements
+- User verifies no existing logic was modified or removed
+- User confirms Category remains isolated from barcode/stock logic

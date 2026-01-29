@@ -1,0 +1,570 @@
+# Barcode Based Inventory & Billing System - System Design Document
+
+## Output Part 3: Transaction Flows, Edge Cases & Scalability
+
+---
+
+# 8. Transaction Flow Diagrams
+
+## 8.1 Stock Inward Flow
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         STOCK INWARD TRANSACTION                            │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+User Action                    System Processing                 Database
+───────────                    ─────────────────                 ────────
+
+1. Select Warehouse     ──►    Validate warehouse active    ──►  Check Warehouses
+        │                              │
+        ▼                              ▼
+2. Scan Barcode         ──►    Lookup barcode               ──►  Query Barcodes
+        │                      │                                      │
+        │                      ├── Not Found ──► Show Error          │
+        │                      │                                      │
+        │                      └── Found ──► Get Item + Color   ◄────┘
+        │                              │
+        ▼                              ▼
+3. View Item Details    ◄──    Display: Item, Color, Current Stock
+        │
+        ▼
+4. Enter Quantity       ──►    Validate quantity > 0
+        │                      │
+        │                      └── Invalid ──► Show Error
+        │
+        ▼
+5. Add to Pending List  ◄──    Store in local state (not DB yet)
+        │
+        │   (Repeat steps 2-5 for more items)
+        ▼
+6. Confirm Stock In     ──►    Begin Transaction            ──►  START TRANSACTION
+        │                              │
+        │                      For each item in list:
+        │                              │
+        │                      ├── Get current balance       ──►  Query StockLedger
+        │                      │                                  (latest for barcode
+        │                      │                                   + warehouse)
+        │                      │
+        │                      ├── Calculate new balance
+        │                      │   newBalance = current + qty
+        │                      │
+        │                      ├── Create ledger entry       ──►  INSERT StockLedger
+        │                      │   type: 'IN'                     {barcodeId,
+        │                      │   quantity: +qty                  warehouseId,
+        │                      │   runningBalance: newBalance      transactionType,
+        │                      │   referenceType: 'MANUAL'         quantity,
+        │                      │                                   runningBalance,
+        │                      │                                   createdBy,
+        │                      │                                   timestamp}
+        │                      │
+        │                      └── Log activity              ──►  INSERT ActivityLogs
+        │                              │
+        │                      End Transaction               ──►  COMMIT
+        │
+        ▼
+7. Success Feedback     ◄──    Clear list, show success message
+```
+
+---
+
+## 8.2 Billing / Stock Out Flow
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         BILLING TRANSACTION (CRITICAL PATH)                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+User Action                    System Processing                 Database
+───────────                    ─────────────────                 ────────
+
+1. Open Billing Screen  ──►    Load user's warehouse        ──►  Get from session
+        │                      Initialize empty cart
+        ▼
+2. Scan Barcode         ──►    Lookup barcode               ──►  Query Barcodes
+        │                      │                                  JOIN Colors
+        │                      │                                  JOIN Items
+        │                      ├── Not Found ──► Show Error
+        │                      │
+        │                      └── Found ──► Check if active
+        │                              │
+        │                              ├── Inactive ──► Show Error
+        │                              │
+        │                              └── Active ──► Get current stock ──► Query StockLedger
+        ▼
+3. System Auto-Process          Check if item already in cart
+        │                      │
+        │                      ├── Yes ──► Increment quantity in cart
+        │                      │           Validate new qty <= stock
+        │                      │           │
+        │                      │           └── Exceeds ──► Show warning
+        │                      │
+        │                      └── No ──► Add new row to cart
+        │                              Validate 1 <= stock
+        │                              │
+        │                              └── Zero stock ──► Show error
+        ▼
+4. View Updated Cart    ◄──    Display cart with totals
+        │
+        │   (Repeat steps 2-4 for more items)
+        │
+        ▼
+5. Adjust Quantities    ──►    For each change:
+   (Optional)                  Validate qty <= available stock
+        │                      Recalculate line totals
+        │                      Recalculate cart total
+        ▼
+6. Apply Discount       ──►    Validate discount <= subtotal
+   (Optional)                  Recalculate grand total
+        ▼
+7. Enter Customer Info  ──►    Store in invoice header (optional)
+   (Optional)
+        ▼
+8. Select Payment       ──►    Validate payment method
+   Method
+        ▼
+9. Generate Invoice     ──►    BEGIN TRANSACTION           ──►  START TRANSACTION
+        │                              │
+        │                      ┌───────┴───────┐
+        │                      │               │
+        │              Lock stock rows    Generate invoice #  ──► Query last invoice
+        │              for update         (atomic counter)        for today, increment
+        │                      │               │
+        │                      │               ▼
+        │                      │       Create Invoice        ──►  INSERT Invoices
+        │                      │       header record              {invoiceNumber,
+        │                      │               │                   warehouseId,
+        │                      │               │                   subtotal,
+        │                      │               │                   grandTotal,
+        │                      │               │                   createdBy, ...}
+        │                      │               │
+        │                      ▼               ▼
+        │              For each cart item:
+        │                      │
+        │                      ├── Re-validate stock         ──►  Query StockLedger
+        │                      │   (prevent race condition)       (latest balance)
+        │                      │   │
+        │                      │   └── Insufficient ──► ROLLBACK ──► ERROR
+        │                      │
+        │                      ├── Create invoice item       ──►  INSERT InvoiceItems
+        │                      │                                  {invoiceId,
+        │                      │                                   barcodeId,
+        │                      │                                   quantity,
+        │                      │                                   unitPrice,
+        │                      │                                   lineTotal, ...}
+        │                      │
+        │                      ├── Calculate new balance
+        │                      │   newBalance = current - qty
+        │                      │
+        │                      └── Create stock out entry    ──►  INSERT StockLedger
+        │                              type: 'OUT'                {transactionType: 'OUT',
+        │                              quantity: -qty              quantity: -qty,
+        │                              referenceType: 'INVOICE'    referenceId: invoiceId,
+        │                              referenceId: invoiceId      runningBalance, ...}
+        │                              │
+        │                      Log activity                  ──►  INSERT ActivityLogs
+        │                              │
+        │                      COMMIT TRANSACTION            ──►  COMMIT
+        │
+        ▼
+10. Invoice Generated   ◄──    Return invoice details
+        │                      Clear cart
+        ▼
+11. Print/Download      ──►    Generate print layout / PDF
+```
+
+**Critical Validations**:
+- Stock is re-validated inside transaction (pessimistic locking)
+- Invoice number generation is atomic
+- Any failure causes complete rollback
+- No partial invoices allowed
+
+---
+
+## 8.3 Invoice Return Flow
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         INVOICE RETURN TRANSACTION                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+User Action                    System Processing                 Database
+───────────                    ─────────────────                 ────────
+
+1. Search Invoice       ──►    Find invoice by number       ──►  Query Invoices
+        │                      │
+        │                      ├── Not Found ──► Show Error
+        │                      │
+        │                      └── Found ──► Check status
+        │                              │
+        │                              ├── Already CANCELLED ──► Show Error
+        │                              │
+        │                              └── ACTIVE/PARTIAL ──► Load items
+        ▼
+2. View Invoice Items   ◄──    Display items with           ──►  Query InvoiceItems
+        │                      returnable quantities
+        │                      (qty - returnedQty)
+        ▼
+3. Select Items to      ──►    Validate each:
+   Return with Qty             returnQty <= (qty - returnedQty)
+        │                      │
+        │                      └── Invalid ──► Show Error
+        ▼
+4. Enter Return Notes   ──►    Store reason (optional)
+   (Optional)
+        ▼
+5. Confirm Return       ──►    BEGIN TRANSACTION           ──►  START TRANSACTION
+        │                              │
+        │                      For each returned item:
+        │                              │
+        │                      ├── Update invoice item       ──►  UPDATE InvoiceItems
+        │                      │   returnedQty += returnQty       SET returnedQty
+        │                      │
+        │                      ├── Get current stock         ──►  Query StockLedger
+        │                      │
+        │                      ├── Calculate new balance
+        │                      │   newBalance = current + returnQty
+        │                      │
+        │                      └── Create stock in entry     ──►  INSERT StockLedger
+        │                              type: 'IN'                 {transactionType: 'IN',
+        │                              referenceType: 'RETURN'     quantity: +returnQty,
+        │                              referenceId: invoiceId      referenceType: 'RETURN',
+        │                                                          runningBalance, ...}
+        │
+        │                      Update invoice status         ──►  UPDATE Invoices
+        │                      │                                  SET status
+        │                      ├── All items fully returned
+        │                      │   ──► status = 'RETURNED'
+        │                      │
+        │                      └── Partial return
+        │                          ──► status = 'PARTIALLY_RETURNED'
+        │
+        │                      Recalculate invoice totals    ──►  UPDATE Invoices
+        │                      (if applicable)                    SET grandTotal
+        │
+        │                      Log activity                  ──►  INSERT ActivityLogs
+        │                              │
+        │                      COMMIT                        ──►  COMMIT
+        ▼
+6. Success Feedback     ◄──    Show updated invoice, print return receipt
+```
+
+---
+
+## 8.4 Stock Transfer Flow (Warehouse to Store)
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         STOCK TRANSFER TRANSACTION                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+User Action                    System Processing                 Database
+───────────                    ─────────────────                 ────────
+
+1. Select Source        ──►    Validate warehouse active    ──►  Query Warehouses
+   Warehouse
+        ▼
+2. Select Destination   ──►    Validate different from source
+   Warehouse                   Validate warehouse active    ──►  Query Warehouses
+        ▼
+3. Scan Barcode         ──►    Lookup + validate            ──►  Query Barcodes
+        │                      Check stock at source        ──►  Query StockLedger
+        │                      │
+        │                      └── Zero stock ──► Show Error
+        ▼
+4. Enter Quantity       ──►    Validate qty <= source stock
+        │                      │
+        │                      └── Exceeds ──► Show Error
+        ▼
+5. Add to Transfer List ◄──    Store in local state
+        │
+        │   (Repeat for more items)
+        ▼
+6. Confirm Transfer     ──►    BEGIN TRANSACTION           ──►  START TRANSACTION
+        │                              │
+        │                      For each item:
+        │                              │
+        │                      ├── Re-validate source stock  ──►  Query StockLedger
+        │                      │   │
+        │                      │   └── Insufficient ──► ROLLBACK
+        │                      │
+        │                      ├── Get source balance
+        │                      │   newSourceBalance = current - qty
+        │                      │
+        │                      ├── Create TRANSFER_OUT       ──►  INSERT StockLedger
+        │                      │   at source warehouse            {warehouseId: source,
+        │                      │                                   transactionType: 'TRANSFER_OUT',
+        │                      │                                   quantity: -qty,
+        │                      │                                   runningBalance, ...}
+        │                      │
+        │                      ├── Get destination balance   ──►  Query StockLedger
+        │                      │   (may be 0 if new)              (for destination)
+        │                      │
+        │                      ├── newDestBalance = current + qty
+        │                      │
+        │                      └── Create TRANSFER_IN        ──►  INSERT StockLedger
+        │                              at destination              {warehouseId: dest,
+        │                                                          transactionType: 'TRANSFER_IN',
+        │                                                          quantity: +qty,
+        │                                                          runningBalance, ...}
+        │
+        │                      Log activity                  ──►  INSERT ActivityLogs
+        │                              │
+        │                      COMMIT                        ──►  COMMIT
+        ▼
+7. Transfer Complete    ◄──    Show confirmation with transfer summary
+```
+
+---
+
+# 9. Edge Cases & Failure Handling
+
+## 9.1 Barcode Scanning Edge Cases
+
+| Scenario | Detection | Handling |
+|----------|-----------|----------|
+| Barcode not found in database | Query returns null | Show "Unknown barcode" error, prompt rescan |
+| Barcode belongs to disabled color | Color.isActive = false | Show "Item discontinued" error |
+| Barcode belongs to disabled item | Item.isActive = false | Show "Item discontinued" error |
+| Scanner timeout / partial scan | Incomplete barcode string | Require manual re-scan, clear input |
+| Duplicate rapid scans | Same barcode within 500ms | Ignore duplicate, show single entry |
+| Manual entry of barcode value | User attempts to type barcode | Block manual input; barcode field accepts scanner input only |
+
+---
+
+## 9.2 Stock Operations Edge Cases
+
+| Scenario | Detection | Handling |
+|----------|-----------|----------|
+| Stock inward with zero quantity | qty <= 0 validation | Reject with "Quantity must be positive" |
+| Stock goes negative (race condition) | Final validation in transaction | Rollback entire transaction, show "Stock unavailable" |
+| Concurrent stock deductions | Two billing sessions same item | Pessimistic locking; first commit wins, second gets error |
+| Transfer to same warehouse | source = destination | Block with "Cannot transfer to same location" |
+| Stock at destination not initialized | No prior ledger entry | Create first entry with runningBalance = transferred qty |
+| Large quantity entry (typo) | qty > 10000 (configurable threshold) | Show confirmation dialog "Are you sure?" |
+
+---
+
+## 9.3 Billing Edge Cases
+
+| Scenario | Detection | Handling |
+|----------|-----------|----------|
+| Cart item stock depleted during billing | Re-validation in transaction | Rollback, show "Stock no longer available for [item]" |
+| Discount exceeds subtotal | discount > subtotal | Reject with "Discount cannot exceed subtotal" |
+| Empty cart checkout | cart.length = 0 | Disable "Generate Invoice" button |
+| Session timeout mid-billing | JWT expired | Prompt re-login, preserve cart in local storage |
+| Network failure during invoice generation | API timeout | Show retry option, do NOT assume success |
+| Duplicate invoice generation (double-click) | Check pending request flag | Disable button after first click, enable after response |
+| Price changed during billing | Compare cart price vs DB price | Use cart price (snapshot), log discrepancy |
+
+---
+
+## 9.4 Invoice & Return Edge Cases
+
+| Scenario | Detection | Handling |
+|----------|-----------|----------|
+| Return quantity exceeds original | returnQty > (qty - returnedQty) | Reject with "Cannot return more than purchased" |
+| Invoice already fully returned | All items have returnedQty = qty | Show "Invoice already returned" |
+| Invoice already cancelled | status = 'CANCELLED' | Block all operations, show read-only view |
+| Partial return on multi-item invoice | Some items returned | Set status to 'PARTIALLY_RETURNED' |
+| Return for item with different price | Price changed since sale | Use original invoice price for return |
+| Return to different warehouse | Return location != sale location | Allow with flag; adjust stock at return location |
+
+---
+
+## 9.5 User & Authentication Edge Cases
+
+| Scenario | Detection | Handling |
+|----------|-----------|----------|
+| Login with incorrect password | Failed auth 3+ times | Temporary lockout (5 minutes) |
+| Deactivated user login attempt | User.isActive = false | Show "Account disabled, contact admin" |
+| Staff accessing admin routes | Role check in middleware | Return 403 Forbidden |
+| Token expired mid-session | JWT validation failure | Redirect to login, preserve intended route |
+| Concurrent login same user | New login detected | Option: invalidate old session OR allow multiple |
+| Password change while logged in | Password updated | Invalidate all existing tokens |
+
+---
+
+## 9.6 Data Integrity Edge Cases
+
+| Scenario | Detection | Handling |
+|----------|-----------|----------|
+| Duplicate item code creation | Unique constraint violation | Show "Item code already exists" |
+| Duplicate color for same item | Unique compound index violation | Show "Color already exists for this item" |
+| Delete item with existing stock | Foreign key check (manual) | Block delete, show "Item has stock, cannot delete" |
+| Delete warehouse with stock | Foreign key check (manual) | Block delete, show "Warehouse has stock, cannot delete" |
+| Orphaned invoice items | Invoice deleted but items remain | Enforce cascade in service layer (soft delete) |
+| Running balance mismatch | Periodic audit job | Log discrepancy, trigger recalculation job |
+
+---
+
+# 10. Scalability Considerations
+
+## 10.1 Database Layer Scalability
+
+| Concern | Strategy |
+|---------|----------|
+| **Large StockLedger table** | Time-based partitioning (monthly collections) or archival of old entries |
+| **Slow stock balance queries** | Maintain materialized view / cache for current balances |
+| **Index optimization** | Compound indexes on (barcodeId, warehouseId, createdAt) for ledger |
+| **Read replicas** | Use MongoDB replica set; route reports to secondary |
+| **Connection pooling** | Configure Mongoose connection pool (min 5, max 50) |
+
+**Current Balance Caching Strategy**:
+```
+┌────────────────────┐     ┌──────────────────┐     ┌─────────────────┐
+│   Stock Ledger     │────►│  Balance Cache   │◄────│   Billing API   │
+│   (Append Only)    │     │  (Redis/Memory)  │     │   (Read Cache)  │
+└────────────────────┘     └──────────────────┘     └─────────────────┘
+         │                         ▲
+         │                         │
+         └─────────────────────────┘
+              Invalidate on write
+```
+
+---
+
+## 10.2 API Layer Scalability
+
+| Concern | Strategy |
+|---------|----------|
+| **High billing traffic** | Stateless API design; horizontal pod scaling |
+| **Rate limiting** | Implement per-user rate limits (100 req/min for billing) |
+| **Long-running reports** | Queue-based processing; return job ID, poll for result |
+| **PDF generation load** | Offload to worker service / serverless function |
+| **Caching** | Cache item/color master data (TTL 5 min), invalidate on update |
+
+**API Caching Headers**:
+- Master data endpoints: `Cache-Control: max-age=300`
+- Stock/Invoice endpoints: `Cache-Control: no-store`
+- Report endpoints: `Cache-Control: private, max-age=60`
+
+---
+
+## 10.3 Client Layer Scalability
+
+| Concern | Strategy |
+|---------|----------|
+| **Large item catalogs** | Virtual scrolling / infinite scroll for lists |
+| **Offline resilience** | Queue failed operations, retry on reconnect (optional future) |
+| **Bundle size** | Code splitting by route; lazy load report components |
+| **State management** | Normalize cached data; avoid redundant fetches |
+
+---
+
+## 10.4 Growth Projections & Thresholds
+
+| Metric | Small Business | Medium Scale | Enterprise |
+|--------|----------------|--------------|------------|
+| Items | < 1,000 | 1,000-50,000 | 50,000+ |
+| Colors/Barcodes | < 5,000 | 5,000-200,000 | 200,000+ |
+| Daily Invoices | < 100 | 100-2,000 | 2,000+ |
+| Concurrent Users | 1-5 | 5-50 | 50+ |
+| Recommended Setup | Single server | Load balanced, replica DB | Microservices, sharded DB |
+
+---
+
+# 11. Security Considerations
+
+## 11.1 Authentication & Authorization
+
+| Layer | Implementation |
+|-------|----------------|
+| Password Storage | bcrypt with cost factor 12 |
+| Session Tokens | JWT with 24-hour expiry, refresh tokens |
+| Role Enforcement | Middleware checks on every protected route |
+| API Key (future) | For integrations, separate from user auth |
+
+## 11.2 Data Protection
+
+| Concern | Mitigation |
+|---------|------------|
+| Barcode Value Exposure | Never return barcodeValue in API; only return image |
+| Invoice Tampering | Invoice numbers and timestamps are immutable |
+| SQL/NoSQL Injection | Mongoose parameterized queries; input sanitization |
+| XSS | React escapes by default; CSP headers |
+| CSRF | Token-based API (no cookies for auth) |
+
+## 11.3 Audit & Compliance
+
+| Requirement | Implementation |
+|-------------|----------------|
+| Action Logging | All write operations logged with user + timestamp |
+| Data Retention | No hard deletes; soft disable + archival policy |
+| Access Logs | All login attempts logged (success + failure) |
+| Report Exports | Logged with user + timestamp |
+
+---
+
+# 12. Deployment Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           PRODUCTION DEPLOYMENT                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+                          ┌─────────────────┐
+                          │   CDN (Assets)  │
+                          └────────┬────────┘
+                                   │
+┌──────────────────┐      ┌────────▼────────┐      ┌──────────────────┐
+│  Mobile Apps     │      │  Load Balancer  │      │  Desktop App     │
+│  (iOS/Android)   │─────►│  (HTTPS/443)    │◄─────│  (Electron)      │
+└──────────────────┘      └────────┬────────┘      └──────────────────┘
+                                   │
+                     ┌─────────────┼─────────────┐
+                     ▼             ▼             ▼
+              ┌──────────┐  ┌──────────┐  ┌──────────┐
+              │  API     │  │  API     │  │  API     │
+              │  Node 1  │  │  Node 2  │  │  Node N  │
+              └────┬─────┘  └────┬─────┘  └────┬─────┘
+                   │             │             │
+                   └─────────────┼─────────────┘
+                                 │
+                    ┌────────────┼────────────┐
+                    ▼            ▼            ▼
+              ┌──────────┐ ┌──────────┐ ┌──────────┐
+              │ MongoDB  │ │ MongoDB  │ │ MongoDB  │
+              │ Primary  │ │ Secondary│ │ Secondary│
+              └──────────┘ └──────────┘ └──────────┘
+                    │
+                    ▼
+              ┌──────────┐
+              │  Redis   │  (Session cache, rate limiting)
+              │  Cache   │
+              └──────────┘
+```
+
+**Deployment Targets**:
+- **Backend**: Docker containers on AWS ECS / GCP Cloud Run / Azure Container Apps
+- **Database**: MongoDB Atlas (managed) or self-hosted replica set
+- **Mobile**: React Native builds → App Store / Play Store
+- **Desktop**: Electron builds → Windows/Mac installers
+
+---
+
+# 13. Summary Checklist
+
+## Before Development Starts:
+- [ ] All data models reviewed and approved
+- [ ] API contract finalized (consider OpenAPI spec)
+- [ ] UI wireframes aligned with stakeholders
+- [ ] Barcode format and printer hardware confirmed
+- [ ] Hosting infrastructure provisioned
+- [ ] Development, staging, production environments ready
+
+## Critical Success Factors:
+1. **Barcode scanning must be fast** (< 200ms lookup)
+2. **Stock accuracy is paramount** (no negative stock ever)
+3. **Invoice generation must be atomic** (all-or-nothing)
+4. **Audit trail must be complete** (every action logged)
+5. **UI must minimize typing** (scan-first design)
+
+---
+
+> **END OF SYSTEM DESIGN DOCUMENT**
+>
+> All three parts are now complete:
+> - Part 1: Architecture & Data Models
+> - Part 2: API Endpoints & UI Flows
+> - Part 3: Transaction Flows, Edge Cases & Scalability

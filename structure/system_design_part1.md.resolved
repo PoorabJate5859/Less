@@ -1,0 +1,486 @@
+# Barcode Based Inventory & Billing System - System Design Document
+
+## Output Part 1: Core System Architecture & Data Models
+
+---
+
+# 1. High-Level System Architecture
+
+## 1.1 Architecture Overview
+
+The system follows a **three-tier MVC architecture** with clear separation between presentation, business logic, and data layers.
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           CLIENT LAYER (React)                              │
+│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────────────────┐  │
+│  │  Android App    │  │    iOS App      │  │      Desktop App            │  │
+│  │  (React Native) │  │  (React Native) │  │  (Electron + React)         │  │
+│  └────────┬────────┘  └────────┬────────┘  └──────────────┬──────────────┘  │
+└───────────┼─────────────────────┼──────────────────────────┼────────────────┘
+            │                     │                          │
+            └─────────────────────┼──────────────────────────┘
+                                  │ HTTPS/REST API
+                                  ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                        SERVER LAYER (Node.js + Express)                     │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐ │
+│  │   Routes     │──│ Controllers  │──│   Services   │──│   Middleware     │ │
+│  │   Layer      │  │   (MVC-C)    │  │   (Business) │  │   (Auth/Log)     │ │
+│  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────────┘ │
+└─────────────────────────────────────┬───────────────────────────────────────┘
+                                      │ Mongoose ODM
+                                      ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         DATA LAYER (MongoDB)                                │
+│  ┌────────┐ ┌────────┐ ┌──────────┐ ┌──────────────┐ ┌───────────────────┐  │
+│  │ Users  │ │ Items  │ │  Colors  │ │   Barcodes   │ │   StockLedger     │  │
+│  └────────┘ └────────┘ └──────────┘ └──────────────┘ └───────────────────┘  │
+│  ┌──────────┐ ┌──────────────┐ ┌────────────┐ ┌─────────────────────────┐   │
+│  │ Invoices │ │ InvoiceItems │ │ Warehouses │ │     ActivityLogs        │   │
+│  └──────────┘ └──────────────┘ └────────────┘ └─────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+## 1.2 Directory Structure (Logical)
+
+```
+root/
+├── server/
+│   ├── config/
+│   │   ├── database.config         # MongoDB connection settings
+│   │   ├── app.config              # Application constants
+│   │   └── barcode.config          # Barcode generation settings
+│   ├── controllers/
+│   │   ├── auth.controller         # Login, logout, session
+│   │   ├── user.controller         # User CRUD operations
+│   │   ├── item.controller         # Item master operations
+│   │   ├── color.controller        # Color management
+│   │   ├── barcode.controller      # Barcode generation/reprint
+│   │   ├── stock.controller        # Stock inward/outward
+│   │   ├── invoice.controller      # Billing operations
+│   │   ├── warehouse.controller    # Warehouse management
+│   │   └── report.controller       # Report generation
+│   ├── models/
+│   │   ├── user.model              # User schema
+│   │   ├── item.model              # Item schema
+│   │   ├── color.model             # Color schema
+│   │   ├── barcode.model           # Barcode schema
+│   │   ├── stockLedger.model       # Stock transaction schema
+│   │   ├── invoice.model           # Invoice header schema
+│   │   ├── invoiceItem.model       # Invoice line items schema
+│   │   ├── warehouse.model         # Warehouse schema
+│   │   └── activityLog.model       # Audit log schema
+│   ├── routes/
+│   │   ├── auth.routes
+│   │   ├── user.routes
+│   │   ├── item.routes
+│   │   ├── color.routes
+│   │   ├── barcode.routes
+│   │   ├── stock.routes
+│   │   ├── invoice.routes
+│   │   ├── warehouse.routes
+│   │   └── report.routes
+│   ├── services/
+│   │   ├── auth.service            # Authentication logic
+│   │   ├── barcode.service         # Barcode generation logic
+│   │   ├── stock.service           # Stock calculation logic
+│   │   ├── invoice.service         # Invoice number generation
+│   │   ├── pdf.service             # PDF generation
+│   │   └── report.service          # Report aggregation
+│   ├── middleware/
+│   │   ├── auth.middleware         # JWT validation
+│   │   ├── role.middleware         # Role-based access
+│   │   ├── validation.middleware   # Request validation
+│   │   └── logger.middleware       # Activity logging
+│   └── server.js                   # Express app entry
+│
+└── client/
+    ├── screens/
+    │   ├── auth/
+    │   │   └── LoginScreen
+    │   ├── admin/
+    │   │   ├── DashboardScreen
+    │   │   ├── ItemMasterScreen
+    │   │   ├── ColorManagementScreen
+    │   │   ├── BarcodeScreen
+    │   │   ├── StockInwardScreen
+    │   │   ├── BillingScreen
+    │   │   ├── InvoiceListScreen
+    │   │   ├── WarehouseScreen
+    │   │   ├── ReportsScreen
+    │   │   └── AuditLogScreen
+    │   └── staff/
+    │       ├── StaffDashboardScreen
+    │       ├── StockInwardScreen
+    │       ├── BillingScreen
+    │       └── InvoiceViewScreen
+    ├── components/
+    │   ├── common/
+    │   │   ├── Header
+    │   │   ├── Sidebar
+    │   │   ├── Button
+    │   │   ├── Input
+    │   │   ├── Modal
+    │   │   ├── DataTable
+    │   │   └── Toast
+    │   ├── barcode/
+    │   │   ├── BarcodeScanner
+    │   │   ├── BarcodeImage
+    │   │   └── BarcodePrintView
+    │   ├── billing/
+    │   │   ├── BillItemRow
+    │   │   ├── BillSummary
+    │   │   └── InvoicePrintView
+    │   └── stock/
+    │       ├── StockEntryForm
+    │       └── StockHistory
+    ├── services/
+    │   ├── api.service             # Axios instance
+    │   ├── auth.service            # Auth API calls
+    │   ├── item.service            # Item API calls
+    │   ├── stock.service           # Stock API calls
+    │   ├── invoice.service         # Invoice API calls
+    │   └── report.service          # Report API calls
+    ├── context/
+    │   ├── AuthContext             # User session state
+    │   ├── CartContext             # Billing cart state
+    │   └── SettingsContext         # App settings
+    └── App.js                      # React entry point
+```
+
+---
+
+# 2. Data Model Definitions (Conceptual)
+
+> **ASSUMPTION**: All ObjectId references are manually enforced since MongoDB does not natively support foreign key constraints.
+
+---
+
+## 2.1 Users Collection
+
+Stores all system users with role-based access.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| _id | ObjectId | Primary Key | Auto-generated |
+| username | String | Unique, Required, Indexed | Login identifier |
+| passwordHash | String | Required | bcrypt hashed password |
+| fullName | String | Required | Display name |
+| role | String | Enum: ['admin', 'staff'] | Access level |
+| warehouseId | ObjectId | Reference to Warehouses (nullable) | Staff's assigned location |
+| isActive | Boolean | Default: true | Soft disable flag |
+| createdAt | DateTime | Auto | Record creation time |
+| updatedAt | DateTime | Auto | Last modification time |
+| lastLoginAt | DateTime | Nullable | Last successful login |
+
+**Business Rules**:
+- Admin can access all warehouses/stores
+- Staff is restricted to assigned warehouse only
+- Deactivated users cannot login but records are retained
+
+---
+
+## 2.2 Items Collection
+
+Master catalog of all products.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| _id | ObjectId | Primary Key | Auto-generated |
+| itemCode | String | Unique, Required, Indexed | Human-readable item identifier |
+| itemName | String | Required | Product name |
+| category | String | Optional | Product category |
+| basePrice | Decimal128 | Required, Min: 0 | Default selling price |
+| costPrice | Decimal128 | Optional | Purchase cost (for reports) |
+| unit | String | Default: 'pcs' | Unit of measurement |
+| description | String | Optional | Product description |
+| isActive | Boolean | Default: true | Soft disable flag |
+| createdAt | DateTime | Auto | Record creation time |
+| updatedAt | DateTime | Auto | Last modification time |
+| createdBy | ObjectId | Reference to Users | Creator audit |
+
+**Business Rules**:
+- Item is created only once (itemCode is immutable after creation)
+- Items cannot be hard deleted if colors/stock exist
+- Disabled items do not appear in billing but historical data remains
+
+---
+
+## 2.3 Colors Collection
+
+Color variants for each item.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| _id | ObjectId | Primary Key | Auto-generated |
+| itemId | ObjectId | Reference to Items, Required, Indexed | Parent item |
+| colorName | String | Required | Color name (e.g., "Red", "Navy Blue") |
+| colorCode | String | Optional | Hex code for UI display |
+| priceModifier | Decimal128 | Default: 0 | Price adjustment from base price |
+| isActive | Boolean | Default: true | Soft disable flag |
+| createdAt | DateTime | Auto | Record creation time |
+| updatedAt | DateTime | Auto | Last modification time |
+
+**Compound Unique Index**: (itemId, colorName) - No duplicate color names per item
+
+**Business Rules**:
+- Each color belongs to exactly one item
+- Color can have price modifier (e.g., premium color costs extra)
+- Disabled colors do not appear in billing
+
+---
+
+## 2.4 Barcodes Collection
+
+One barcode per color. Central to the entire system.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| _id | ObjectId | Primary Key | Auto-generated |
+| colorId | ObjectId | Reference to Colors, Unique, Required | One-to-one with color |
+| barcodeValue | String | Unique, Required, Indexed | Internal barcode string (hidden from users) |
+| barcodeFormat | String | Default: 'CODE128' | Barcode format type |
+| generatedAt | DateTime | Auto | Generation timestamp |
+| printCount | Integer | Default: 0 | Number of times printed |
+| lastPrintedAt | DateTime | Nullable | Last print timestamp |
+
+**Business Rules**:
+- Barcode is auto-generated when color is created
+- Barcode value is NEVER displayed to users (only image)
+- Barcode format should be scanner-compatible (CODE128 recommended)
+- Barcode is immutable once generated
+
+---
+
+## 2.5 StockLedger Collection
+
+Every stock movement is recorded here. This is the source of truth for inventory.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| _id | ObjectId | Primary Key | Auto-generated |
+| barcodeId | ObjectId | Reference to Barcodes, Required, Indexed | Which color's stock |
+| warehouseId | ObjectId | Reference to Warehouses, Required, Indexed | Location |
+| transactionType | String | Enum: ['IN', 'OUT', 'ADJUSTMENT', 'TRANSFER_IN', 'TRANSFER_OUT'] | Movement type |
+| quantity | Integer | Required | Positive for IN, negative for OUT |
+| runningBalance | Integer | Required | Balance after this transaction |
+| referenceType | String | Enum: ['MANUAL', 'INVOICE', 'RETURN', 'TRANSFER'] | What triggered this |
+| referenceId | ObjectId | Nullable | Related document (Invoice ID, etc.) |
+| notes | String | Optional | Additional remarks |
+| createdAt | DateTime | Auto | Transaction timestamp |
+| createdBy | ObjectId | Reference to Users, Required | Who made this entry |
+
+**Compound Index**: (barcodeId, warehouseId, createdAt DESC) - For balance queries
+
+**Business Rules**:
+- Every stock movement MUST create a ledger entry
+- Running balance is calculated and stored for performance
+- No hard deletes - corrections use ADJUSTMENT type
+- Stock cannot go negative (validation at service layer)
+
+---
+
+## 2.6 Invoices Collection
+
+Invoice header information.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| _id | ObjectId | Primary Key | Auto-generated |
+| invoiceNumber | String | Unique, Required, Indexed | Auto-generated, immutable |
+| invoiceDate | DateTime | Required | Bill date |
+| warehouseId | ObjectId | Reference to Warehouses, Required | Billing location |
+| customerName | String | Optional | Walk-in customer name |
+| customerPhone | String | Optional | Customer contact |
+| subtotal | Decimal128 | Required | Sum before discounts |
+| discountAmount | Decimal128 | Default: 0 | Total discount applied |
+| taxAmount | Decimal128 | Default: 0 | Tax amount if applicable |
+| grandTotal | Decimal128 | Required | Final payable amount |
+| paymentMethod | String | Enum: ['CASH', 'CARD', 'UPI', 'CREDIT'] | Payment type |
+| paymentStatus | String | Enum: ['PAID', 'PARTIAL', 'PENDING'] | Payment status |
+| status | String | Enum: ['ACTIVE', 'RETURNED', 'PARTIALLY_RETURNED', 'CANCELLED'] | Invoice status |
+| notes | String | Optional | Invoice remarks |
+| createdAt | DateTime | Auto | Creation timestamp |
+| createdBy | ObjectId | Reference to Users, Required | Billed by |
+
+**Business Rules**:
+- Invoice number format: `INV-YYYYMMDD-XXXX` (auto-incremented daily)
+- Invoice number is immutable once generated
+- Cancelled invoices are soft-cancelled, not deleted
+- Returns create new ledger entries, not delete existing ones
+
+---
+
+## 2.7 InvoiceItems Collection
+
+Line items for each invoice.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| _id | ObjectId | Primary Key | Auto-generated |
+| invoiceId | ObjectId | Reference to Invoices, Required, Indexed | Parent invoice |
+| barcodeId | ObjectId | Reference to Barcodes, Required | Scanned barcode |
+| itemId | ObjectId | Reference to Items, Required | Denormalized for performance |
+| colorId | ObjectId | Reference to Colors, Required | Denormalized for performance |
+| itemName | String | Required | Snapshot at billing time |
+| colorName | String | Required | Snapshot at billing time |
+| quantity | Integer | Required, Min: 1 | Quantity sold |
+| unitPrice | Decimal128 | Required | Price per unit at billing time |
+| discountPercent | Decimal128 | Default: 0 | Line item discount |
+| lineTotal | Decimal128 | Required | quantity * unitPrice - discount |
+| returnedQuantity | Integer | Default: 0 | Quantity returned (for partial returns) |
+
+**Business Rules**:
+- Item/color names are snapshots (historical accuracy)
+- Prices are locked at time of billing
+- Returns update returnedQuantity, not delete the row
+
+---
+
+## 2.8 Warehouses Collection
+
+Physical locations (warehouses and stores).
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| _id | ObjectId | Primary Key | Auto-generated |
+| warehouseName | String | Unique, Required | Location name |
+| warehouseType | String | Enum: ['WAREHOUSE', 'STORE'] | Location type |
+| address | String | Optional | Physical address |
+| phone | String | Optional | Contact number |
+| isActive | Boolean | Default: true | Soft disable flag |
+| createdAt | DateTime | Auto | Record creation time |
+
+**Business Rules**:
+- Stock is tracked separately per warehouse
+- Transfers between warehouses create paired ledger entries
+- At least one location must exist in the system
+
+---
+
+## 2.9 ActivityLogs Collection
+
+Complete audit trail of all system actions.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| _id | ObjectId | Primary Key | Auto-generated |
+| userId | ObjectId | Reference to Users, Required, Indexed | Who performed action |
+| action | String | Required | Action type (e.g., 'CREATE_ITEM', 'STOCK_IN', 'GENERATE_INVOICE') |
+| entityType | String | Required | Entity affected (e.g., 'Item', 'Invoice', 'Stock') |
+| entityId | ObjectId | Optional | Related document ID |
+| previousValue | Mixed | Optional | State before change (JSON) |
+| newValue | Mixed | Optional | State after change (JSON) |
+| ipAddress | String | Optional | Client IP |
+| userAgent | String | Optional | Client device info |
+| createdAt | DateTime | Auto, Indexed | Action timestamp |
+
+**Business Rules**:
+- All critical operations must log
+- Logs are append-only, never modified or deleted
+- Used for audit compliance and debugging
+
+---
+
+# 3. Entity Relationship Diagram (Text Representation)
+
+```
+┌──────────────┐         ┌──────────────┐
+│    Users     │         │  Warehouses  │
+│──────────────│         │──────────────│
+│ _id (PK)     │◄───┐    │ _id (PK)     │
+│ warehouseId  │────┼───►│              │
+└──────────────┘    │    └──────────────┘
+       │            │           ▲
+       │            │           │
+       ▼            │           │
+┌──────────────┐    │           │
+│ ActivityLogs │    │           │
+│──────────────│    │           │
+│ userId (FK)  │────┘           │
+└──────────────┘                │
+                                │
+┌──────────────┐         ┌──────────────┐
+│    Items     │         │   Invoices   │
+│──────────────│         │──────────────│
+│ _id (PK)     │◄──┐     │ _id (PK)     │
+│ createdBy    │───┼─┐   │ warehouseId  │────────────┘
+└──────────────┘   │ │   │ createdBy    │
+       │           │ │   └──────────────┘
+       │ 1:N       │ │          │
+       ▼           │ │          │ 1:N
+┌──────────────┐   │ │          ▼
+│    Colors    │   │ │   ┌──────────────┐
+│──────────────│   │ │   │ InvoiceItems │
+│ _id (PK)     │◄──┼─┼───│──────────────│
+│ itemId (FK)  │───┘ │   │ invoiceId    │
+└──────────────┘     │   │ barcodeId    │
+       │             │   │ itemId       │
+       │ 1:1         │   │ colorId      │
+       ▼             │   └──────────────┘
+┌──────────────┐     │
+│   Barcodes   │     │
+│──────────────│     │
+│ _id (PK)     │◄────┤
+│ colorId (FK) │     │
+└──────────────┘     │
+       │             │
+       │ 1:N         │
+       ▼             │
+┌──────────────┐     │
+│ StockLedger  │     │
+│──────────────│     │
+│ barcodeId    │     │
+│ warehouseId  │─────┘
+│ createdBy    │
+└──────────────┘
+```
+
+---
+
+# 4. Key Relationships Summary
+
+| Parent | Child | Cardinality | On Delete Behavior |
+|--------|-------|-------------|--------------------|
+| Items | Colors | 1:N | Prevent if colors exist |
+| Colors | Barcodes | 1:1 | Prevent if barcode exists |
+| Barcodes | StockLedger | 1:N | Never delete barcode |
+| Barcodes | InvoiceItems | 1:N | Never delete barcode |
+| Invoices | InvoiceItems | 1:N | Soft cancel invoice |
+| Warehouses | StockLedger | 1:N | Prevent if stock exists |
+| Warehouses | Invoices | 1:N | Prevent if invoices exist |
+| Warehouses | Users | 1:N | Unassign user |
+| Users | ActivityLogs | 1:N | Retain logs |
+
+---
+
+# 5. Stated Assumptions
+
+1. **Single Currency**: System operates in a single currency (no multi-currency support).
+
+2. **No Multi-Tenancy**: Single business installation; no tenant isolation required.
+
+3. **Offline Mode Not Supported**: Constant internet connectivity assumed for all operations.
+
+4. **Tax Calculation**: Tax is optional and applied as a percentage on subtotal. GST/regional tax rules are not implemented.
+
+5. **Barcode Hardware**: Standard USB/Bluetooth barcode scanners that emulate keyboard input are used.
+
+6. **Printer Compatibility**: Thermal printers for barcode stickers support standard ESC/POS or image-based labels.
+
+7. **No E-commerce Integration**: This is a POS/warehouse system only; no online storefront.
+
+8. **Walk-in Customers Only**: No customer database or credit management for repeat customers.
+
+9. **Date/Time**: All timestamps are stored in UTC; client handles local conversion.
+
+10. **Session Management**: JWT tokens with configurable expiry for authentication.
+
+---
+
+> **END OF PART 1**
+> 
+> Type **"continue from last"** to receive:
+> - Part 2: API Endpoint List & Screen-wise UI Flows
+> - Part 3: Transaction Flows, Edge Cases & Scalability

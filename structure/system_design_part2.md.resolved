@@ -1,0 +1,635 @@
+# Barcode Based Inventory & Billing System - System Design Document
+
+## Output Part 2: API Endpoints & Screen-wise UI Flows
+
+---
+
+# 6. API Endpoint List
+
+All endpoints follow RESTful conventions. Base URL: `/api/v1`
+
+## 6.1 Authentication Module
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| POST | `/auth/login` | Authenticate user, return JWT token |
+| POST | `/auth/logout` | Invalidate current session |
+| GET | `/auth/me` | Get current logged-in user profile |
+| POST | `/auth/change-password` | Change own password |
+| POST | `/auth/refresh-token` | Refresh expired JWT |
+
+---
+
+## 6.2 User Management (Admin Only)
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/users` | List all users with pagination |
+| GET | `/users/:id` | Get single user details |
+| POST | `/users` | Create new user |
+| PUT | `/users/:id` | Update user details |
+| PATCH | `/users/:id/status` | Activate/deactivate user |
+| POST | `/users/:id/reset-password` | Admin reset user password |
+
+---
+
+## 6.3 Item Master Module
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/items` | List all items with search/filter/pagination |
+| GET | `/items/:id` | Get single item with colors |
+| POST | `/items` | Create new item |
+| PUT | `/items/:id` | Update item details |
+| PATCH | `/items/:id/status` | Enable/disable item |
+| GET | `/items/:id/colors` | Get all colors for an item |
+| GET | `/items/:id/stock-summary` | Get stock summary across all colors |
+
+---
+
+## 6.4 Color Management Module
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/colors` | List all colors (with item filter) |
+| GET | `/colors/:id` | Get single color with barcode info |
+| POST | `/colors` | Create new color (auto-generates barcode) |
+| PUT | `/colors/:id` | Update color details |
+| PATCH | `/colors/:id/status` | Enable/disable color |
+| GET | `/colors/:id/stock` | Get stock for specific color across warehouses |
+
+---
+
+## 6.5 Barcode Module
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/barcodes/scan/:barcodeValue` | Lookup item/color by scanned barcode |
+| GET | `/barcodes/:id/image` | Get barcode image (PNG/SVG) |
+| GET | `/barcodes/:id/print-data` | Get print-ready barcode data |
+| POST | `/barcodes/bulk-print` | Generate bulk print job for multiple barcodes |
+| PATCH | `/barcodes/:id/increment-print` | Increment print count |
+| GET | `/barcodes/pending-print` | List newly created barcodes not yet printed |
+
+---
+
+## 6.6 Stock Management Module
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| POST | `/stock/inward` | Record stock inward (scan-based) |
+| POST | `/stock/adjustment` | Record stock adjustment with reason |
+| POST | `/stock/transfer` | Transfer stock between warehouses |
+| GET | `/stock/balance` | Get current stock balance (filters: barcode, warehouse, item) |
+| GET | `/stock/ledger` | Get stock transaction history with filters |
+| GET | `/stock/low-alerts` | Get items below minimum threshold |
+| GET | `/stock/validate/:barcodeValue/:warehouseId/:quantity` | Check if sufficient stock exists |
+
+---
+
+## 6.7 Invoice/Billing Module
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| POST | `/invoices` | Create new invoice (billing) |
+| GET | `/invoices` | List invoices with date range/status filters |
+| GET | `/invoices/:id` | Get single invoice with line items |
+| GET | `/invoices/:invoiceNumber` | Get invoice by invoice number |
+| PATCH | `/invoices/:id/cancel` | Cancel invoice (returns stock) |
+| POST | `/invoices/:id/return` | Process return for invoice items |
+| GET | `/invoices/:id/pdf` | Generate PDF for invoice |
+| GET | `/invoices/:id/print-data` | Get print-ready invoice data |
+| GET | `/invoices/next-number` | Preview next invoice number |
+
+---
+
+## 6.8 Warehouse Module
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/warehouses` | List all warehouses/stores |
+| GET | `/warehouses/:id` | Get single warehouse details |
+| POST | `/warehouses` | Create new warehouse/store |
+| PUT | `/warehouses/:id` | Update warehouse details |
+| PATCH | `/warehouses/:id/status` | Enable/disable warehouse |
+| GET | `/warehouses/:id/stock-summary` | Get complete stock summary for warehouse |
+
+---
+
+## 6.9 Reports Module
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/reports/daily-sales` | Get today's sales summary |
+| GET | `/reports/sales-by-date-range` | Get sales for date range |
+| GET | `/reports/sales-by-item` | Get item-wise sales breakdown |
+| GET | `/reports/sales-by-color` | Get color-wise sales breakdown |
+| GET | `/reports/stock-balance` | Get current stock balance report |
+| GET | `/reports/low-stock` | Get low stock alert report |
+| GET | `/reports/stock-movement` | Get stock in/out movement report |
+| GET | `/reports/user-activity` | Get user-wise activity summary |
+| GET | `/reports/export/:reportType` | Export report as PDF/Excel |
+
+---
+
+## 6.10 Activity Logs Module
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/activity-logs` | Get activity logs with filters |
+| GET | `/activity-logs/my` | Get current user's own activity |
+| GET | `/activity-logs/entity/:type/:id` | Get logs for specific entity |
+
+---
+
+# 7. Screen-wise UI/UX Flow
+
+## 7.1 Login Screen
+
+**Purpose**: User authentication entry point
+
+**Elements**:
+- Username input field
+- Password input field (masked)
+- Login button
+- Error message display area
+
+**Flow**:
+```
+┌─────────────────────────────────────┐
+│           SYSTEM LOGO               │
+├─────────────────────────────────────┤
+│  ┌─────────────────────────────┐    │
+│  │ Username                    │    │
+│  └─────────────────────────────┘    │
+│  ┌─────────────────────────────┐    │
+│  │ Password          [👁]      │    │
+│  └─────────────────────────────┘    │
+│                                     │
+│  [        LOGIN BUTTON        ]     │
+│                                     │
+│  (Error message area)               │
+└─────────────────────────────────────┘
+```
+
+**Behavior**:
+1. User enters credentials
+2. System validates
+3. Success → Redirect to role-appropriate dashboard
+4. Failure → Show error, clear password field
+
+---
+
+## 7.2 Admin Dashboard
+
+**Purpose**: Overview of business metrics and quick actions
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  [SIDEBAR]  │              MAIN CONTENT                         │
+│             │  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐  │
+│  Dashboard  │  │ Today's │ │ Items   │ │ Low     │ │ Pending │  │
+│  Items      │  │ Sales   │ │ Sold    │ │ Stock   │ │ Prints  │  │
+│  Colors     │  │ ₹XXXXX  │ │ XXX     │ │ XX      │ │ XX      │  │
+│  Barcodes   │  └─────────┘ └─────────┘ └─────────┘ └─────────┘  │
+│  Stock      │                                                    │
+│  Billing    │  ┌────────────────────────────────────────────┐   │
+│  Invoices   │  │         RECENT TRANSACTIONS                │   │
+│  Warehouses │  │  Invoice #  │ Amount  │ Time  │ Status     │   │
+│  Reports    │  │  INV-001    │ ₹1,200  │ 10:30 │ Completed  │   │
+│  Audit Logs │  │  INV-002    │ ₹3,450  │ 10:15 │ Completed  │   │
+│             │  └────────────────────────────────────────────┘   │
+│  [LOGOUT]   │                                                    │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Widgets**:
+- Today's total sales amount
+- Number of items sold today
+- Low stock alerts count (clickable)
+- Barcodes pending print (clickable)
+- Recent transactions table
+- Quick action buttons
+
+---
+
+## 7.3 Item Master Screen (Admin)
+
+**Purpose**: CRUD operations for product catalog
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  ITEM MASTER                              [+ ADD NEW ITEM]      │
+├─────────────────────────────────────────────────────────────────┤
+│  Search: [__________________] Category: [Dropdown] [SEARCH]     │
+├─────────────────────────────────────────────────────────────────┤
+│  │ Code    │ Name        │ Category │ Price  │ Colors │ Action │ │
+│  │ ITM001  │ T-Shirt     │ Apparel  │ ₹499   │ 5      │ [Edit] │ │
+│  │ ITM002  │ Jeans       │ Apparel  │ ₹1299  │ 3      │ [Edit] │ │
+│  │ ITM003  │ Sneakers    │ Footwear │ ₹2499  │ 4      │ [Edit] │ │
+├─────────────────────────────────────────────────────────────────┤
+│  [< Prev]  Page 1 of 10  [Next >]                               │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Add/Edit Modal**:
+```
+┌─────────────────────────────────────┐
+│  ADD NEW ITEM              [X]      │
+├─────────────────────────────────────┤
+│  Item Code*: [____________]         │
+│  Item Name*: [____________]         │
+│  Category:   [____________]         │
+│  Base Price*:[____________]         │
+│  Cost Price: [____________]         │
+│  Unit:       [pcs ▼      ]          │
+│  Description:[                   ]  │
+│              [                   ]  │
+├─────────────────────────────────────┤
+│      [CANCEL]     [SAVE ITEM]       │
+└─────────────────────────────────────┘
+```
+
+**Behavior**:
+- Clicking row expands to show colors for that item
+- Edit opens modal with pre-filled data
+- Cannot delete items with existing colors/stock
+
+---
+
+## 7.4 Color Management Screen (Admin)
+
+**Purpose**: Manage color variants per item
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  COLOR MANAGEMENT                          [+ ADD COLOR]        │
+├─────────────────────────────────────────────────────────────────┤
+│  Item: [Select Item ▼                    ]  [LOAD COLORS]       │
+├─────────────────────────────────────────────────────────────────┤
+│  │ Color    │ Code   │ Price Mod │ Stock  │ Barcode    │ Action │
+│  │ ■ Red    │ #FF0000│ +₹0       │ 150    │ [VIEW]     │ [Edit] │
+│  │ ■ Blue   │ #0000FF│ +₹50      │ 89     │ [VIEW]     │ [Edit] │
+│  │ ■ Black  │ #000000│ +₹0       │ 234    │ [VIEW]     │ [Edit] │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Add Color Modal**:
+```
+┌─────────────────────────────────────┐
+│  ADD COLOR                 [X]      │
+├─────────────────────────────────────┤
+│  Item:       [T-Shirt (ITM001)]     │
+│  Color Name*:[____________]         │
+│  Color Code: [■ Pick Color ]        │
+│  Price +/-:  [____________]         │
+├─────────────────────────────────────┤
+│  Note: Barcode will be generated    │
+│  automatically upon save.           │
+├─────────────────────────────────────┤
+│      [CANCEL]    [SAVE & GENERATE]  │
+└─────────────────────────────────────┘
+```
+
+**Barcode View Modal**:
+```
+┌─────────────────────────────────────┐
+│  BARCODE PREVIEW            [X]     │
+├─────────────────────────────────────┤
+│         ┌─────────────────┐         │
+│         │ |||||||||||||||│         │
+│         │ |||||||||||||||│         │
+│         └─────────────────┘         │
+│         T-Shirt - Red               │
+│         ITM001                       │
+├─────────────────────────────────────┤
+│   [PRINT SINGLE]   [ADD TO BATCH]   │
+└─────────────────────────────────────┘
+```
+
+---
+
+## 7.5 Barcode Management Screen (Admin)
+
+**Purpose**: Bulk barcode printing and reprint
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  BARCODE MANAGEMENT                                              │
+├─────────────────────────────────────────────────────────────────┤
+│  [PENDING PRINTS (12)]  [ALL BARCODES]  [PRINT QUEUE (5)]       │
+├─────────────────────────────────────────────────────────────────┤
+│  Filter: Item [____▼] Color [____▼] Status [____▼]  [FILTER]    │
+├─────────────────────────────────────────────────────────────────┤
+│  [☐] │ Item       │ Color   │ Created     │ Printed │ Action   │
+│  [☐] │ T-Shirt    │ Red     │ 25-Jan-2026 │ 0 times │ [Preview]│
+│  [☐] │ T-Shirt    │ Blue    │ 25-Jan-2026 │ 0 times │ [Preview]│
+│  [☑] │ Jeans      │ Black   │ 24-Jan-2026 │ 2 times │ [Preview]│
+├─────────────────────────────────────────────────────────────────┤
+│  Selected: 1                [ADD TO QUEUE]  [PRINT SELECTED]    │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Print Preview Modal**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  PRINT PREVIEW                                          [X]     │
+├─────────────────────────────────────────────────────────────────┤
+│  Label Size: [50mm x 25mm ▼]    Copies per item: [1]            │
+│  Printer:    [Thermal Printer 1 ▼]                              │
+├─────────────────────────────────────────────────────────────────┤
+│  ┌────────────┐  ┌────────────┐  ┌────────────┐                 │
+│  │ |||||||||| │  │ |||||||||| │  │ |||||||||| │                 │
+│  │ T-Shirt    │  │ T-Shirt    │  │ Jeans      │                 │
+│  │ Red        │  │ Blue       │  │ Black      │                 │
+│  └────────────┘  └────────────┘  └────────────┘                 │
+├─────────────────────────────────────────────────────────────────┤
+│            [CANCEL]              [PRINT NOW]                    │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 7.6 Stock Inward Screen (Admin & Staff)
+
+**Purpose**: Receive and record incoming stock
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  STOCK INWARD                                                    │
+├─────────────────────────────────────────────────────────────────┤
+│  Warehouse: [Main Warehouse ▼]           Date: 25-Jan-2026      │
+├─────────────────────────────────────────────────────────────────┤
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │  SCAN BARCODE HERE                                      │    │
+│  │  [________________________________] [MANUAL LOOKUP]     │    │
+│  └─────────────────────────────────────────────────────────┘    │
+├─────────────────────────────────────────────────────────────────┤
+│  SCANNED ITEM:                                                   │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │  Item: T-Shirt (ITM001)                                 │    │
+│  │  Color: Red                                              │    │
+│  │  Current Stock: 150                                      │    │
+│  │                                                          │    │
+│  │  Quantity to Add: [____]    [+ ADD TO LIST]              │    │
+│  └─────────────────────────────────────────────────────────┘    │
+├─────────────────────────────────────────────────────────────────┤
+│  PENDING ENTRIES:                                                │
+│  │ Item       │ Color   │ Qty  │ Action                        │
+│  │ T-Shirt    │ Red     │ +50  │ [Remove]                      │
+│  │ Jeans      │ Black   │ +30  │ [Remove]                      │
+├─────────────────────────────────────────────────────────────────┤
+│  Notes: [_________________________________]                      │
+│                                                                  │
+│           [CLEAR ALL]              [CONFIRM STOCK IN]           │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Behavior**:
+1. Focus is always on scan input
+2. Barcode scan auto-populates item details
+3. User enters quantity
+4. Add to pending list
+5. Repeat for multiple items
+6. Confirm creates StockLedger entries
+
+---
+
+## 7.7 Billing Screen (Admin & Staff) - PRIMARY INTERFACE
+
+**Purpose**: Fast barcode-based billing
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  BILLING                          Warehouse: Main Store         │
+├─────────────────────────────────────────────────────────────────┤
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │  SCAN BARCODE  [________________________________]       │    │
+│  └─────────────────────────────────────────────────────────┘    │
+├─────────────────────────────────────────────────────────────────┤
+│  CART:                                                           │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │ # │ Item          │ Color │ Qty  │ Price │ Total │ Del │    │
+│  │ 1 │ T-Shirt       │ Red   │ 2    │ ₹499  │ ₹998  │ [X] │    │
+│  │ 2 │ Jeans         │ Black │ 1    │ ₹1299 │ ₹1299 │ [X] │    │
+│  │ 3 │ Sneakers      │ White │ 1    │ ₹2499 │ ₹2499 │ [X] │    │
+│  └─────────────────────────────────────────────────────────┘    │
+├─────────────────────────────────────────────────────────────────┤
+│                                          Subtotal:   ₹4,796     │
+│  Customer (opt): [____________]          Discount:   ₹___       │
+│  Phone (opt):    [____________]          Tax:        ₹___       │
+│                                          ─────────────────      │
+│  Payment: [CASH ▼]                       GRAND TOTAL: ₹4,796    │
+├─────────────────────────────────────────────────────────────────┤
+│   [CLEAR CART]    [HOLD BILL]    [GENERATE INVOICE - F12]       │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Key Behaviors**:
+- Auto-focus on scan input after each action
+- Scanning same barcode increments quantity
+- Quantity editable inline (click on qty cell)
+- Stock validation before adding to cart
+- Keyboard shortcuts for fast operation (F12 = Generate)
+- Hold bill feature for interrupted transactions
+
+**Insufficient Stock Modal**:
+```
+┌─────────────────────────────────────┐
+│  INSUFFICIENT STOCK         [X]     │
+├─────────────────────────────────────┤
+│  Item: T-Shirt - Red                │
+│  Requested: 5                       │
+│  Available: 3                       │
+│                                     │
+│  [ADD AVAILABLE (3)]  [CANCEL]      │
+└─────────────────────────────────────┘
+```
+
+---
+
+## 7.8 Invoice Management Screen (Admin)
+
+**Purpose**: View, search, reprint, and manage invoices
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  INVOICE MANAGEMENT                                              │
+├─────────────────────────────────────────────────────────────────┤
+│  From: [__________] To: [__________] Status: [All ▼] [SEARCH]   │
+│  Invoice #: [__________]  [FIND]                                 │
+├─────────────────────────────────────────────────────────────────┤
+│  │ Invoice #     │ Date       │ Amount  │ Status  │ Actions    │
+│  │ INV-20260125-1│ 25-Jan 10:30│ ₹4,796 │ Paid    │[View][PDF] │
+│  │ INV-20260125-2│ 25-Jan 11:15│ ₹1,200 │ Paid    │[View][PDF] │
+│  │ INV-20260124-8│ 24-Jan 18:45│ ₹890   │ Returned│[View][PDF] │
+├─────────────────────────────────────────────────────────────────┤
+│  [< Prev]  Page 1 of 25  [Next >]                               │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Invoice Detail Modal**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  INVOICE DETAILS                                        [X]     │
+├─────────────────────────────────────────────────────────────────┤
+│  Invoice #: INV-20260125-0001                                   │
+│  Date: 25-Jan-2026 10:30:45                                     │
+│  Billed by: Ramesh (Staff)                                      │
+│  Location: Main Store                                            │
+├─────────────────────────────────────────────────────────────────┤
+│  │ Item          │ Color    │ Qty │ Price  │ Total            │
+│  │ T-Shirt       │ Red      │ 2   │ ₹499   │ ₹998             │
+│  │ Jeans         │ Black    │ 1   │ ₹1,299 │ ₹1,299           │
+│  ├───────────────────────────────────────────────────────────┤
+│  │                              Subtotal  │ ₹2,297            │
+│  │                              Discount  │ ₹0                │
+│  │                              Tax       │ ₹0                │
+│  │                              TOTAL     │ ₹2,297            │
+├─────────────────────────────────────────────────────────────────┤
+│  [PROCESS RETURN]   [CANCEL INVOICE]   [PRINT]   [DOWNLOAD PDF]│
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 7.9 Warehouse Management Screen (Admin)
+
+**Purpose**: Manage physical locations
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  WAREHOUSE MANAGEMENT                    [+ ADD LOCATION]       │
+├─────────────────────────────────────────────────────────────────┤
+│  │ Name            │ Type      │ Items │ Value    │ Actions    │
+│  │ Main Warehouse  │ WAREHOUSE │ 1,250 │ ₹5,50,000│[Edit][View]│
+│  │ Store A         │ STORE     │ 350   │ ₹1,25,000│[Edit][View]│
+│  │ Store B         │ STORE     │ 420   │ ₹1,80,000│[Edit][View]│
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Warehouse Stock View**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  STOCK AT: Main Warehouse                               [X]     │
+├─────────────────────────────────────────────────────────────────┤
+│  Search: [________________]  Category: [All ▼]  [SEARCH]        │
+├─────────────────────────────────────────────────────────────────┤
+│  │ Item       │ Color    │ Stock │ Value    │ Status          │
+│  │ T-Shirt    │ Red      │ 150   │ ₹74,850  │ OK              │
+│  │ T-Shirt    │ Blue     │ 5     │ ₹2,495   │ LOW             │
+│  │ Jeans      │ Black    │ 89    │ ₹1,15,611│ OK              │
+├─────────────────────────────────────────────────────────────────┤
+│  Total Items: 244    Total Value: ₹1,93,000                     │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 7.10 Reports Screen (Admin)
+
+**Purpose**: Business intelligence and analytics
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  REPORTS                                                         │
+├─────────────────────────────────────────────────────────────────┤
+│  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐             │
+│  │ DAILY SALES  │ │ DATE RANGE   │ │ ITEM-WISE    │             │
+│  │ Quick View   │ │ Sales Report │ │ Sales Report │             │
+│  └──────────────┘ └──────────────┘ └──────────────┘             │
+│  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐             │
+│  │ COLOR-WISE   │ │ STOCK        │ │ LOW STOCK    │             │
+│  │ Sales Report │ │ Balance      │ │ Alert Report │             │
+│  └──────────────┘ └──────────────┘ └──────────────┘             │
+├─────────────────────────────────────────────────────────────────┤
+│  SELECTED REPORT: Daily Sales                                    │
+│  Date: [Today ▼]  Warehouse: [All ▼]             [GENERATE]     │
+├─────────────────────────────────────────────────────────────────┤
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │  Total Sales: ₹45,670    Invoices: 28    Items: 89      │    │
+│  │                                                          │    │
+│  │  [Chart: Hourly Sales Distribution]                     │    │
+│  │                                                          │    │
+│  │  Top Items:                                              │    │
+│  │  1. T-Shirt Red - 15 sold                               │    │
+│  │  2. Jeans Black - 12 sold                               │    │
+│  └─────────────────────────────────────────────────────────┘    │
+├─────────────────────────────────────────────────────────────────┤
+│              [EXPORT PDF]           [EXPORT EXCEL]              │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 7.11 Audit Logs Screen (Admin)
+
+**Purpose**: System activity tracking and compliance
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  AUDIT LOGS                                                      │
+├─────────────────────────────────────────────────────────────────┤
+│  User: [All ▼] Action: [All ▼] From: [____] To: [____] [FILTER] │
+├─────────────────────────────────────────────────────────────────┤
+│  │ Timestamp        │ User    │ Action          │ Details       │
+│  │ 25-Jan 10:30:45  │ Ramesh  │ GENERATE_INVOICE│ INV-001 ₹4796│
+│  │ 25-Jan 10:28:12  │ Ramesh  │ STOCK_OUT       │ T-Shirt Red x2│
+│  │ 25-Jan 10:15:00  │ Admin   │ CREATE_ITEM     │ Sneakers Added│
+│  │ 25-Jan 09:45:30  │ Admin   │ STOCK_IN        │ Jeans +100    │
+├─────────────────────────────────────────────────────────────────┤
+│  [< Prev]  Page 1 of 100  [Next >]           [EXPORT LOG]       │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 7.12 Staff Dashboard
+
+**Purpose**: Simplified view for staff members
+
+**Layout**:
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  STAFF DASHBOARD                    Welcome, Ramesh             │
+│  Location: Main Store               [LOGOUT]                    │
+├─────────────────────────────────────────────────────────────────┤
+│  ┌───────────────────────┐  ┌───────────────────────┐           │
+│  │    STOCK INWARD       │  │      BILLING          │           │
+│  │    [Large Icon]       │  │    [Large Icon]       │           │
+│  │                       │  │                       │           │
+│  │    Receive Stock      │  │    Create Invoice     │           │
+│  └───────────────────────┘  └───────────────────────┘           │
+│                                                                  │
+│  ┌───────────────────────┐  ┌───────────────────────┐           │
+│  │    MY INVOICES        │  │    MY ACTIVITY        │           │
+│  │    [Large Icon]       │  │    [Large Icon]       │           │
+│  │                       │  │                       │           │
+│  │    View Today's Bills │  │    View My Log        │           │
+│  └───────────────────────┘  └───────────────────────┘           │
+├─────────────────────────────────────────────────────────────────┤
+│  Today's Stats: Sales ₹12,450 | Invoices 8 | Items 24          │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Notes**:
+- No access to Item Master, Color Management, User Management
+- No access to warehouse transfers
+- Limited to assigned warehouse only
+- Can only view own invoices and activity
+
+---
+
+> **END OF PART 2**
+>
+> Part 3 (Transaction Flows, Edge Cases & Scalability) will follow.

@@ -1,0 +1,230 @@
+# Barcode Based Inventory & Billing System - System Design Document
+
+## Output Part 4: UI Component Usage Rules (Mandatory)
+
+> This part extends Part 1, Part 2, and Part 3. All previously defined architecture, flow, and business rules remain unchanged.
+
+---
+
+# 14. Skeleton Loader Rules
+
+## 14.1 When to Use Skeleton Loaders
+
+| Trigger | Required |
+|---------|----------|
+| API calls | Yes |
+| Data fetching | Yes |
+| Lists (items, colors, stock, invoices, users) | Yes |
+| Heavy/data-dense screens (dashboard, billing, reports) | Yes |
+
+## 14.2 Mandatory Rules
+
+| Rule | Enforcement |
+|------|-------------|
+| Skeleton UI while loading | Required |
+| Blank screens | Strictly forbidden |
+| Spinner-only loading | Not allowed |
+| Skeleton matches final layout | Required |
+
+## 14.3 Project-Context Skeleton Patterns
+
+| Screen Type | Skeleton Pattern |
+|-------------|------------------|
+| Item / Stock lists | Table row skeletons or card skeletons |
+| Dashboard | Chart placeholders + table skeletons |
+| Reports | Chart skeletons + summary card skeletons |
+| Create/Edit forms | Form field skeletons |
+| Billing cart | Cart row skeletons + summary skeleton |
+| Invoice detail | Header skeleton + line item skeletons |
+
+## 14.4 Skeleton Layout Examples
+
+**Table Skeleton**:
+```
+┌─────────────────────────────────────────────────────────────┐
+│ ████████████  │ ████████  │ ██████  │ ████████  │ ██████   │
+├─────────────────────────────────────────────────────────────┤
+│ ████████████  │ ██████    │ ████    │ ██████████│ ████     │
+│ ██████████    │ ████████  │ ██████  │ ████████  │ ██████   │
+│ ████████████  │ ██████    │ ████    │ ██████    │ ████     │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Dashboard Card Skeleton**:
+```
+┌─────────────┐ ┌─────────────┐ ┌─────────────┐ ┌─────────────┐
+│ ████████    │ │ ████████    │ │ ████████    │ │ ████████    │
+│ ██████████  │ │ ██████████  │ │ ██████████  │ │ ██████████  │
+└─────────────┘ └─────────────┘ └─────────────┘ └─────────────┘
+```
+
+**Form Skeleton**:
+```
+┌─────────────────────────────────────┐
+│  ████████████: [██████████████████] │
+│  ██████████:   [██████████████████] │
+│  ████████:     [██████████████████] │
+│                                     │
+│           [████████] [████████████] │
+└─────────────────────────────────────┘
+```
+
+---
+
+# 15. Drawer (Sliding Panels) Rules
+
+## 15.1 When to Use Drawer vs Modal
+
+| Use Drawer When | Use Modal When |
+|-----------------|----------------|
+| Content is secondary to current screen | Action requires full focus |
+| User should not lose context | Critical confirmation needed |
+| Screen space is limited | Simple yes/no decision |
+| Form creation/editing | Alert or warning |
+| Settings and configuration | Quick single action |
+
+## 15.2 Project-Context Drawer Usage
+
+| Feature | Component |
+|---------|-----------|
+| Settings | Drawer |
+| Create/Edit Item | Drawer |
+| Create/Edit Color | Drawer |
+| Filters & advanced options | Drawer |
+| Navigation menus (mobile) | Drawer |
+| Barcode print options | Drawer |
+| User profile/quick settings | Drawer |
+
+## 15.3 Drawer Direction Rules
+
+| Direction | Use For |
+|-----------|---------|
+| **Left** | Navigation menus, main sidebar |
+| **Right** | Settings, inspector panels, form editors |
+| **Bottom** | Quick actions, contextual tools (mobile) |
+| **Top** | Step-based flows, alert-driven content (rare) |
+
+## 15.4 Drawer Behavior Rules
+
+| Rule | Implementation |
+|------|----------------|
+| Backdrop click closes drawer | Yes (unless form has unsaved changes) |
+| Escape key closes drawer | Yes (desktop) |
+| Swipe gesture closes drawer | Yes (mobile) |
+| Unsaved changes warning | Required before close |
+| Drawer width | 320-480px (desktop), 85-100% (mobile) |
+
+## 15.5 Drawer Layout Example
+
+**Right Drawer (Edit Form)**:
+```
+┌─────────────────────────────────────┬────────────────────────┐
+│                                     │ EDIT ITEM         [X]  │
+│         MAIN SCREEN                 ├────────────────────────┤
+│         (Dimmed)                    │ Item Code: [ITM001]    │
+│                                     │ Item Name: [T-Shirt]   │
+│                                     │ Category:  [Apparel ▼] │
+│                                     │ Price:     [499]       │
+│                                     │                        │
+│                                     │ [CANCEL]   [SAVE]      │
+└─────────────────────────────────────┴────────────────────────┘
+```
+
+---
+
+# 16. Breadcrumb with Ellipsis Rules
+
+## 16.1 When to Use Breadcrumbs
+
+| Valid Use Cases | Invalid Use Cases |
+|-----------------|-------------------|
+| Module → Sub-module → Page | Single-level screens |
+| Multi-step flows | Flat navigation |
+| Nested management screens | Tab-based navigation |
+| Deep hierarchical navigation | Modal/Drawer content |
+
+## 16.2 Project-Context Breadcrumb Paths
+
+| Screen | Breadcrumb Path |
+|--------|-----------------|
+| Color Management | Items → T-Shirt → Colors |
+| Item Stock Detail | Stock → Main Warehouse → T-Shirt |
+| Invoice Detail | Invoices → INV-20260125-001 |
+| User Edit | Users → Ramesh → Edit |
+| Report View | Reports → Sales → Daily |
+
+## 16.3 Ellipsis Behavior Rules
+
+| Rule | Implementation |
+|------|----------------|
+| Long path handling | Replace middle nodes with (…) |
+| Always visible: First node | Root / Home |
+| Always visible: Last node | Current page |
+| Clickable ellipsis | Dropdown showing hidden nodes |
+| Max visible nodes | 4 (configurable) |
+
+## 16.4 Ellipsis Examples
+
+**Short Path (No Ellipsis)**:
+```
+Home > Items > T-Shirt > Colors
+```
+
+**Long Path (With Ellipsis)**:
+```
+Home > ... > Colors > Red > Stock History
+       ▼
+   ┌────────────┐
+   │ Items      │
+   │ T-Shirt    │
+   └────────────┘
+```
+
+---
+
+# 17. Global UI Decision Rules
+
+## 17.1 Component Justification Matrix
+
+| Component | Must Be Justified By |
+|-----------|---------------------|
+| Skeleton | Data loading needs |
+| Drawer | Screen usage constraints |
+| Breadcrumb | Navigation depth |
+| Modal | Action criticality |
+| Toast | Action feedback needs |
+
+## 17.2 Priority Order (Strict)
+
+```
+1. Usability      ─────►  Can the user complete their task efficiently?
+        │
+        ▼
+2. Clarity        ─────►  Is the interface self-explanatory?
+        │
+        ▼
+3. Simplicity     ─────►  Is it the minimum viable solution?
+        │
+        ▼
+4. Visual Polish  ─────►  Does it look professional?
+```
+
+## 17.3 Anti-Patterns to Avoid
+
+| Anti-Pattern | Correct Approach |
+|--------------|------------------|
+| Skeleton for instant data | Show data directly |
+| Drawer for critical confirmations | Use Modal |
+| Breadcrumb for flat navigation | Use back button or tabs |
+| Modal for complex forms | Use Drawer or dedicated screen |
+| Animation without purpose | Remove or simplify |
+
+## 17.4 Decision Rule
+
+> **Design must never override logic.**
+> 
+> Every UI component must serve a functional purpose. If a component cannot be justified by user workflow requirements, it should not be added.
+
+---
+
+> **END OF PART 4**

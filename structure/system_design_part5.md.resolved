@@ -1,0 +1,378 @@
+# Barcode Based Inventory & Billing System - System Design Document
+
+## Output Part 5: Error States, Empty States & Device-Specific UI Rules
+
+> This part extends Part 1, Part 2, Part 3, and Part 4. All previously defined rules remain unchanged.
+
+---
+
+# 18. Error State UI Rules
+
+## 18.1 When to Show Error UI
+
+| Trigger | Error Type |
+|---------|------------|
+| API failure | Network/Server error |
+| Network disconnection | Connectivity error |
+| Barcode scan failure | Input error |
+| Invalid quantity entry | Validation error |
+| Stock underflow attempt | Business rule error |
+| Permission/access denial | Authorization error |
+
+## 18.2 Mandatory Error UI Rules
+
+| Rule | Enforcement |
+|------|-------------|
+| Silent failures | Strictly forbidden |
+| Raw system/server errors | Never expose to user |
+| Error explanation | Required |
+| Next action guidance | Required |
+
+## 18.3 Error Message Structure
+
+```
+┌─────────────────────────────────────────────┐
+│  [Error Icon]  ERROR TITLE                  │
+│                                             │
+│  What went wrong:                           │
+│  Clear explanation in user-friendly terms   │
+│                                             │
+│  What you can do:                           │
+│  - Suggested action 1                       │
+│  - Suggested action 2                       │
+│                                             │
+│          [RETRY]  [GO BACK]                 │
+└─────────────────────────────────────────────┘
+```
+
+## 18.4 Error UI Patterns by Context
+
+| Context | Error UI Pattern |
+|---------|------------------|
+| Form field validation | Inline error below field |
+| Barcode scan failure | Toast notification |
+| Save/Submit failure | Banner at top of form |
+| API timeout | Toast with retry option |
+| Critical failure (no data) | Full-screen error state |
+| Permission denied | Toast + redirect |
+
+## 18.5 Error Message Examples
+
+| Scenario | Bad Message | Good Message |
+|----------|-------------|--------------|
+| API failure | "Error 500" | "Could not save item. Check your connection and try again." |
+| Stock underflow | "Validation failed" | "Only 3 units available. Cannot add 5 to cart." |
+| Barcode not found | "null reference" | "Barcode not recognized. Please scan again or check if item is registered." |
+| Session expired | "401 Unauthorized" | "Your session has expired. Please log in again." |
+
+## 18.6 Business-Critical Error Rules
+
+| Rule | Enforcement |
+|------|-------------|
+| Stock errors must block action | Mandatory |
+| Billing errors must block action | Mandatory |
+| No partial success in billing | Mandatory |
+| No partial success in stock updates | Mandatory |
+| Transaction rollback on any failure | Mandatory |
+
+---
+
+# 19. Empty State UI Rules
+
+## 19.1 When to Show Empty State
+
+| Scenario | Show Empty State |
+|----------|------------------|
+| No items created | Yes |
+| No colors added to item | Yes |
+| No stock available | Yes |
+| No invoices generated | Yes |
+| No reports for selected date range | Yes |
+| No search results | Yes (with modified UI) |
+| First-time user screens | Yes |
+
+## 19.2 Mandatory Empty State Rules
+
+| Rule | Enforcement |
+|------|-------------|
+| Blank screens | Strictly forbidden |
+| Explain why empty | Required |
+| Guide user forward | Required |
+| Primary action visible | Required |
+
+## 19.3 Empty State Structure
+
+```
+┌─────────────────────────────────────────────┐
+│                                             │
+│            [Illustration/Icon]              │
+│                                             │
+│          No [Items] Yet                     │
+│                                             │
+│   You haven't created any items.            │
+│   Start by adding your first product.       │
+│                                             │
+│         [+ ADD FIRST ITEM]                  │
+│                                             │
+│   Need help? View the setup guide →         │
+│                                             │
+└─────────────────────────────────────────────┘
+```
+
+## 19.4 Empty State Examples by Screen
+
+| Screen | Headline | Subtext | Primary Action |
+|--------|----------|---------|----------------|
+| Items List | No Items Yet | Add products to start managing inventory | + Add First Item |
+| Colors (for item) | No Colors Added | Add color variants for this item | + Add Color |
+| Stock List | No Stock Records | Receive your first stock to begin | + Stock Inward |
+| Invoices | No Invoices | Create your first bill to see it here | + New Invoice |
+| Reports (no data) | No Data for Selected Range | Try selecting a different date range | Change Date Range |
+| Search (no results) | No Results Found | Try different keywords or filters | Clear Filters |
+
+## 19.5 Empty State vs Error State
+
+| Condition | State Type |
+|-----------|------------|
+| Data doesn't exist yet | Empty State |
+| Failed to load data | Error State |
+| Search returned nothing | Empty State (variant) |
+| API returned empty array | Empty State |
+| API failed | Error State |
+
+---
+
+# 20. Mobile vs Desktop UI Behavior
+
+## 20.1 Platform-Specific UI Rules
+
+| Aspect | Mobile (React Native) | Desktop (React + Electron) |
+|--------|----------------------|---------------------------|
+| Layout approach | Mobile-first, single column | Information-dense, multi-column |
+| Barcode scanning | Camera-based scanner | USB barcode scanner (keyboard emulation) |
+| Drawer direction | Bottom drawers preferred | Side drawers preferred |
+| Text input | Minimal, use scan/select | Keyboard-first, shortcuts enabled |
+| Touch targets | Large (min 44px) | Standard (can be smaller) |
+| Tables | Card-based or horizontal scroll | Full table views allowed |
+| Navigation | Bottom tabs + hamburger menu | Sidebar + top navigation |
+
+## 20.2 Shared Logic Rules
+
+| Layer | Behavior |
+|-------|----------|
+| Backend API | Identical for all platforms |
+| Validation rules | Identical for all platforms |
+| Business logic | Identical for all platforms |
+| Data models | Identical for all platforms |
+| Error handling | Identical logic, different presentation |
+
+## 20.3 Mobile-Specific Patterns
+
+**Billing Screen (Mobile)**:
+```
+┌─────────────────────────┐
+│ [Camera Scan Area]      │
+│                         │
+│ ┌─────────────────────┐ │
+│ │ T-Shirt - Red    x2 │ │
+│ │ Jeans - Black    x1 │ │
+│ └─────────────────────┘ │
+│                         │
+│ Total: ₹2,297           │
+│                         │
+│ [COMPLETE SALE]         │
+└─────────────────────────┘
+     ▲ Bottom Drawer
+     │ (Quick Actions)
+```
+
+**Billing Screen (Desktop)**:
+```
+┌──────────────────────────────────────────────────────────────┐
+│ [Scan Field]  │  CART                          │  SUMMARY    │
+│               │  ┌─────────────────────────┐   │             │
+│               │  │ Item │ Color │ Qty │ $  │   │ Subtotal:   │
+│               │  │ T-Sh │ Red   │ 2   │998 │   │ Discount:   │
+│               │  │ Jean │ Black │ 1   │1299│   │ Total:      │
+│               │  └─────────────────────────┘   │             │
+│               │                                │ [COMPLETE]  │
+└──────────────────────────────────────────────────────────────┘
+```
+
+## 20.4 Keyboard Shortcuts (Desktop Only)
+
+| Shortcut | Action |
+|----------|--------|
+| F12 | Complete sale / Generate invoice |
+| Esc | Cancel / Close drawer |
+| Ctrl+N | New item / invoice |
+| Ctrl+F | Focus search |
+| Tab | Navigate form fields |
+| Enter | Confirm action |
+
+---
+
+# 21. State Priority Order
+
+## 21.1 Strict Priority (Only One State Visible)
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     STATE PRIORITY                          │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│   1. ERROR STATE        ◄── If API failed or error exists  │
+│          │                                                  │
+│          ▼ (no error)                                       │
+│   2. LOADING STATE      ◄── If data is being fetched       │
+│          │                  (Show Skeleton)                 │
+│          ▼ (loaded)                                         │
+│   3. EMPTY STATE        ◄── If data array is empty         │
+│          │                                                  │
+│          ▼ (has data)                                       │
+│   4. DATA VIEW          ◄── Show actual content            │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+```
+
+## 21.2 State Transition Examples
+
+**Normal Load Flow**:
+```
+User opens screen → LOADING → DATA VIEW
+```
+
+**Empty Data Flow**:
+```
+User opens screen → LOADING → EMPTY STATE
+```
+
+**Error Flow**:
+```
+User opens screen → LOADING → ERROR STATE → [Retry] → LOADING → DATA VIEW
+```
+
+**Data then Error Flow**:
+```
+User views data → Refresh → LOADING → ERROR STATE (preserve stale data optionally)
+```
+
+## 21.3 Implementation Pattern
+
+```
+if (error) {
+    return <ErrorState error={error} onRetry={refetch} />
+}
+
+if (loading) {
+    return <SkeletonLoader layout="table" />
+}
+
+if (data.length === 0) {
+    return <EmptyState type="items" onAction={handleCreate} />
+}
+
+return <DataView data={data} />
+```
+
+---
+
+# 22. UX Safety Rules (Non-Negotiable)
+
+## 22.1 Destructive Action Confirmation
+
+| Action | Confirmation Required |
+|--------|----------------------|
+| Cancel invoice | Yes - Modal with reason |
+| Stock reversal/adjustment | Yes - Modal with reason |
+| Process returns | Yes - Modal with item list |
+| Delete user | Yes - Modal with warning |
+| Disable item/color | Yes - Confirm dialog |
+| Clear billing cart | Yes - Confirm dialog |
+| Logout with unsaved changes | Yes - Save/Discard dialog |
+
+## 22.2 Confirmation Dialog Structure
+
+```
+┌─────────────────────────────────────────────┐
+│  [Warning Icon]  Confirm Cancellation       │
+├─────────────────────────────────────────────┤
+│                                             │
+│  Are you sure you want to cancel            │
+│  Invoice #INV-20260125-001?                 │
+│                                             │
+│  This action will:                          │
+│  • Return all items to stock                │
+│  • Mark invoice as cancelled                │
+│  • Cannot be undone                         │
+│                                             │
+│  Reason (required):                         │
+│  [_________________________________]        │
+│                                             │
+├─────────────────────────────────────────────┤
+│     [KEEP INVOICE]     [CANCEL INVOICE]     │
+│                        (destructive style)  │
+└─────────────────────────────────────────────┘
+```
+
+## 22.3 Auto-Clear Prevention
+
+| Screen | Auto-Clear Behavior |
+|--------|---------------------|
+| Billing cart | Never auto-clear without confirmation |
+| Stock inward list | Never auto-clear without confirmation |
+| Form with changes | Warn before navigation away |
+| Unsaved filters | Preserve on back navigation |
+
+## 22.4 Visual Clarity Rules
+
+| Element Type | Visual Treatment |
+|--------------|------------------|
+| Primary actions | Prominent color, larger size |
+| Secondary actions | Muted color, standard size |
+| Destructive actions | Red/warning color, requires extra step |
+| Disabled actions | Grayed out with tooltip explaining why |
+
+## 22.5 Button Hierarchy Example
+
+```
+┌─────────────────────────────────────────────┐
+│                                             │
+│  [Save Draft]  [Cancel]  [██COMPLETE██]     │
+│   (muted)      (outline)  (primary/filled)  │
+│                                             │
+│  [Delete Invoice]                            │
+│   (red outline, separate section)           │
+│                                             │
+└─────────────────────────────────────────────┘
+```
+
+---
+
+# 23. Component Usage Summary Matrix
+
+| Screen | Skeleton | Drawer | Breadcrumb | Error State | Empty State |
+|--------|----------|--------|------------|-------------|-------------|
+| Login | No | No | No | Yes | No |
+| Dashboard | Yes | Settings | No | Yes | Per-widget |
+| Item List | Yes | Create/Edit | No | Yes | Yes |
+| Color Management | Yes | Create/Edit | Yes | Yes | Yes |
+| Barcode Management | Yes | Print Options | Yes | Yes | Yes |
+| Stock Inward | Minimal | No | No | Yes | Yes |
+| Billing | Yes (cart) | No | No | Yes | Yes (cart) |
+| Invoice List | Yes | View Details | No | Yes | Yes |
+| Invoice Detail | Yes | No | Yes | Yes | No |
+| Reports | Yes | Filters | Yes | Yes | Yes |
+| Audit Logs | Yes | Detail View | No | Yes | Yes |
+| User Management | Yes | Create/Edit | No | Yes | Yes |
+
+---
+
+> **END OF PART 5**
+> 
+> Complete System Design Document now includes:
+> - Part 1: Architecture & Data Models
+> - Part 2: API Endpoints & UI Flows
+> - Part 3: Transaction Flows, Edge Cases & Scalability
+> - Part 4: UI Component Usage Rules
+> - Part 5: Error States, Empty States & Device-Specific UI
